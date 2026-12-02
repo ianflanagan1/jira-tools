@@ -2,10 +2,11 @@ version: '3'
 
 tasks:
   setup:
-    desc: Build .venv and link the commands onto your PATH
+    desc: Build .venv, link the commands onto your PATH and let direnv load the devbox environment
     cmds:
       - uv sync
       - .venv/bin/python -m cli_kit.link .
+      - if command -v devbox >/dev/null && command -v direnv >/dev/null; then direnv allow; fi
 
   test:
     desc: Run the tests
