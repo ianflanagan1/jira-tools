@@ -7,6 +7,7 @@ from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo
 
 from jira_tools import config, keys, people, session
+from jira_tools.json_values import at
 
 _DESCRIPTION = """\
 Assigns the issue to who: me, the default; none, to unassign it; or someone else, by their name
@@ -47,7 +48,7 @@ def assign(key: str, who: str = "me") -> Done | NothingToDo:
     settings = config.load()
     key = keys.issue_key(key, settings.space)
     jira = session.connect(settings)
-    current = (session.fetch(jira, key)["fields"].get("assignee") or {}).get("accountId")
+    current = at(session.fetch(jira, key), "fields", "assignee", "accountId")
 
     person = people.person(jira, who.strip())
     if person is None:

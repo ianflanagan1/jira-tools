@@ -11,6 +11,8 @@ from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf, api, config, keys, session
 from jira_tools import fields as named
+from jira_tools.json_values import at, mapping, text
+from jira_tools.transitions import allowed, fields_needed, transition_to
 
 _DESCRIPTION = """\
 Moves the issue to status, such as "In Review", by the move its workflow has from its status
@@ -24,12 +26,6 @@ added as a comment as it moves.
 
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
-
-# What fills in each field a move can ask for.
-HINTS = {
-    "resolution": "Give the resolution with --resolution <name>.",
-    "comment": "Give the comment as Markdown on stdin.",
-}
 
 
 @final
@@ -98,13 +94,13 @@ def move(
     stdin: TextIO | None = None,
 ) -> Done | NothingToDo:
     given_fields = named.given(fields or [], files or [], None)
-    stdin = stdin or sys.stdin
-    markdown = "" if stdin.isatty() else stdin.read().strip()
+    source = stdin or sys.stdin
+    markdown = "" if source.isatty() else source.read().strip()
     settings = config.load()
     key = keys.issue_key(key, settings.space)
     jira = session.connect(settings)
-    issue = session.fetch(jira, key)["fields"]
-    current = issue["status"]["name"]
+    issue = mapping(session.fetch(jira, key).get("fields"))
+    current = text(at(issue, "status", "name"))
     transition = transition_to(jira, key, current, status)
     if transition is None:
         return NothingToDo(f"{key} is already {current}.")
@@ -116,11 +112,11 @@ def move(
     sent = changes.json()
     if resolution is not None:
         if "resolution" in sent:
-            name = transition.fields["resolution"].get("name", "Resolution")
+            name = text(transition.fields["resolution"].get("name", "Resolution"))
             raise Precondition(f"--resolution and --field both set {name}.", "Give it once.")
         sent["resolution"] = {"name": _resolution(key, transition, resolution)}
     comment = adf.from_markdown(markdown) if markdown else None
-    given = set(sent) | ({"comment"} if comment else set())
+    given = set(sent) | ({"comment"} if comment else set[str]())
     if needs := fields_needed(key, transition, given, issue):
         raise needs
 
@@ -138,61 +134,6 @@ def move(
     return Done(f"Commented on {key}.", jira.add_comment(key, comment))
 
 
-def transition_to(jira: api.Jira, key: str, current: str, status: str) -> api.Transition | None:
-    """The move from current, the issue's status, to status, matched ignoring case; None when
-    it's already there. Raises Precondition when its workflow has no such move."""
-    wanted = status.strip().casefold()
-    if current.casefold() == wanted:
-        return None
-    transitions = jira.transitions(key)
-    if found := next((t for t in transitions if t.status.casefold() == wanted), None):
-        return found
-    # A workflow that lets every status move to every other offers a move to current too.
-    reachable = [t.status for t in transitions if t.status.casefold() != current.casefold()]
-    if reachable:
-        detail = f"From {current} it can move to: {', '.join(dict.fromkeys(reachable))}."
-    else:
-        detail = f"Its workflow has no moves from {current}."
-    raise Precondition(f"{key} can't move from {current} to {status.strip()}.", detail)
-
-
-def fields_needed(
-    key: str, transition: api.Transition, given: set[str], issue: dict
-) -> Precondition | None:
-    """The Precondition that stops a move whose screen requires fields that aren't given, have
-    no default value and the issue, its fields issue, has no value for, naming them with the
-    values each can take and how to fill them in; None when it needs none."""
-    missing = {
-        field: meta
-        for field, meta in transition.fields.items()
-        if meta.get("required")
-        and not meta.get("hasDefaultValue")
-        and field not in given
-        # The issue's comment field holds its comments; a move needs a new one.
-        and (field == "comment" or not issue.get(field))
-    }
-    if not missing:
-        return None
-    named = "; ".join(_named(meta) for meta in missing.values())
-    hints = [
-        HINTS.get(field)
-        or f"Give {meta.get('name', field)} with --field '{meta.get('name', field)}=<value>'."
-        for field, meta in missing.items()
-    ]
-    return Precondition(f"Moving {key} to {transition.status} needs: {named}.", *hints)
-
-
-def check_no_fields_needed(key: str, transition: api.Transition, issue: dict, command: str) -> None:
-    """For command, which moves issues without filling in fields: raises Precondition when the
-    move needs some, saying to make it with jira move and run command again."""
-    if needs := fields_needed(key, transition, set(), issue):
-        again = (
-            f"Move it with jira move {key} '{transition.status}' and its options, then run"
-            f" {command} again."
-        )
-        raise Precondition(needs.message, again, *needs.details)
-
-
 def _resolution(key: str, transition: api.Transition, name: str) -> str:
     """The resolution the move allows that's name, ignoring case, as Jira names it. Raises
     Precondition when the move doesn't take a resolution, or not that one."""
@@ -202,24 +143,11 @@ def _resolution(key: str, transition: api.Transition, name: str) -> str:
             f"Moving {key} to {transition.status} can't set a resolution.",
             "Its workflow doesn't ask for one on that move.",
         )
-    allowed = _allowed(field)
+    values = allowed(field)
     wanted = name.strip().casefold()
-    if found := next((value for value in allowed if value.casefold() == wanted), None):
+    if found := next((value for value in values if value.casefold() == wanted), None):
         return found
     raise Precondition(
         f"Moving {key} to {transition.status} can't resolve it as {name.strip()}.",
-        f"It can be resolved as: {', '.join(allowed)}.",
+        f"It can be resolved as: {', '.join(values)}.",
     )
-
-
-def _named(field: dict) -> str:
-    """A field a move needs, with the values it can take when Jira lists them."""
-    allowed = _allowed(field)
-    return f"{field.get('name')} ({', '.join(allowed)})" if allowed else field.get("name", "")
-
-
-def _allowed(field: dict) -> list[str]:
-    """The names of the values field can take: a resolution's or a version's name, or an
-    option's value."""
-    values = (value.get("name") or value.get("value") for value in field.get("allowedValues") or [])
-    return [value for value in values if value]

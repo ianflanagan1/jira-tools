@@ -31,7 +31,7 @@ SECRETS = [
         "a password or token",
         re.compile(
             r"(?i)\b(?:password|passwd|pwd|secret|token|api[_-]?key)\b\s*[:=]\s*"
-            r"""["']?(?![<$%{])[^\s"'<>]{6,}"""
+            + r"""["']?(?![<$%{])[^\s"'<>]{6,}"""
         ),
     ),
 ]
@@ -67,7 +67,7 @@ def secret(text: str) -> str | None:
 
 def _outside_code(text: str) -> list[tuple[int, str]]:
     """Each line of text outside fenced code blocks, with its number from 1."""
-    lines = []
+    lines: list[tuple[int, str]] = []
     fenced = False
     for number, line in enumerate(text.splitlines(), 1):
         if FENCE.match(line):

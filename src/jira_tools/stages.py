@@ -14,11 +14,15 @@ move issues on the board but only our commands touch the labels; a stage label c
 status no stage is mapped to.
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import final
 
 from cli_kit.outcome import Precondition
 
 from jira_tools import api
+from jira_tools.json_values import at, listed, text
+from jira_tools.transitions import check_no_fields_needed, transition_to
 
 STAGES = (
     "needs-codebase",
@@ -31,6 +35,7 @@ DONE = "done"
 PREFIX = "stage-"
 
 
+@final
 @dataclass(frozen=True)
 class Move:
     """The changes that put an issue at a stage: a move to another status, and labels to add
@@ -48,40 +53,40 @@ def label(stage: str) -> str:
     return PREFIX + stage
 
 
-def current(fields: dict, mapped: dict[str, str]) -> str | None:
+def current(fields: Mapping[str, object], mapped: dict[str, str]) -> str | None:
     """The issue's stage, from its status and labels, or None when it has none."""
-    status = fields["status"]
-    if status.get("statusCategory", {}).get("key") == "done":
+    if at(fields, "status", "statusCategory", "key") == "done":
         return DONE
-    if stage := _mapped_to(status["name"], mapped):
+    if stage := _mapped_to(text(at(fields, "status", "name")), mapped):
         return stage
     return next((name for name in _stage_labels(fields) if name in STAGES), None)
 
 
 def plan(
-    jira: api.Jira, key: str, fields: dict, mapped: dict[str, str], stage: str, command: str
+    jira: api.Jira,
+    key: str,
+    fields: Mapping[str, object],
+    mapped: dict[str, str],
+    stage: str,
+    command: str,
 ) -> Move:
     """The changes that put the issue, with fields, at stage. Raises Precondition, for command,
     when there's no such stage, the issue is done, or its workflow can't get it there in one move
     that needs no fields filled in."""
-    from jira_tools.commands.move import check_no_fields_needed, transition_to
-
     if stage not in STAGES:
         raise Precondition(f"No stage {stage}.", f"The stages are: {', '.join(STAGES)}.")
-    status = fields["status"]
-    if status.get("statusCategory", {}).get("key") == "done":
-        raise Precondition(
-            f"{key} is {status['name']}.", f"Move it back first: jira move {key} '<status>'"
-        )
+    status = text(at(fields, "status", "name"))
+    if at(fields, "status", "statusCategory", "key") == "done":
+        raise Precondition(f"{key} is {status}.", f"Move it back first: jira move {key} '<status>'")
     labels = [label(name) for name in _stage_labels(fields)]
     if stage in mapped:
-        transition = transition_to(jira, key, status["name"], mapped[stage])
+        transition = transition_to(jira, key, status, mapped[stage])
         add: tuple[str, ...] = ()
         remove = tuple(labels)
     else:
         transition = None
-        if _mapped_to(status["name"], mapped):
-            transition = _to_do(jira, key, status["name"], mapped, stage)
+        if _mapped_to(status, mapped):
+            transition = _to_do(jira, key, status, mapped, stage)
         add = () if label(stage) in labels else (label(stage),)
         remove = tuple(name for name in labels if name != label(stage))
     if transition:
@@ -101,9 +106,9 @@ def _mapped_to(status: str, mapped: dict[str, str]) -> str | None:
     return next((stage for stage, name in mapped.items() if name.casefold() == wanted), None)
 
 
-def _stage_labels(fields: dict) -> list[str]:
+def _stage_labels(fields: Mapping[str, object]) -> list[str]:
     """The stages the issue's stage labels name."""
-    labels = fields.get("labels") or []
+    labels = [text(name) for name in listed(fields.get("labels"))]
     return [name.removeprefix(PREFIX) for name in labels if name.startswith(PREFIX)]
 
 
@@ -119,6 +124,6 @@ def _to_do(
     raise Precondition(
         f"{key} can't leave {status} for {stage}.",
         f"{stage} is kept as a label, in a to-do status no stage is mapped to, and its workflow"
-        f" has no move from {status} to one. Map {stage} to a status in [stages] in"
-        " .config/ianf-tracker.toml.",
+        + f" has no move from {status} to one. Map {stage} to a status in [stages] in"
+        + " .config/ianf-tracker.toml.",
     )

@@ -45,13 +45,13 @@ def register(subparsers: cli.Subparsers) -> None:
 
 def _add_option(parser: argparse.ArgumentParser) -> None:
     """--tracker, the file to read the settings from instead, and --workspace, its old name."""
-    parser.add_argument(
+    _ = parser.add_argument(
         "--tracker",
         metavar="file",
         type=Path,
         help="the ianf-tracker.toml or product map to read instead",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--workspace", dest="tracker", type=Path, help=argparse.SUPPRESS, deprecated=True
     )
 

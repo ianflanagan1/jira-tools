@@ -47,6 +47,6 @@ def unweblink(key: str, url: str) -> Done | NothingToDo:
     if not found:
         return NothingToDo(f"{key} has no link to {url}.")
     for link in found:
-        jira.remove_web_link(key, link["id"])
+        jira.remove_web_link(key, link.get("id"))
     links = "link" if len(found) == 1 else f"{len(found)} links"
     return Done(f"Removed {key}'s {links} to {url}.", jira.issue_link(key).url)

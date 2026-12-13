@@ -1,6 +1,7 @@
 """jira link <key> <relation> <other>"""
 
 import argparse
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import final
 
@@ -8,6 +9,7 @@ from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import api, config, keys, session
+from jira_tools.json_values import at, mapping, mappings
 
 _DESCRIPTION = """\
 Links the issue to the other one by relation, as Jira reads links from the issue: such as
@@ -20,6 +22,7 @@ space, or its URL.
 """
 
 
+@final
 @dataclass(frozen=True)
 class Relation:
     """How a link type reads from one of its issues: outward, as the issue that blocks, or
@@ -77,7 +80,7 @@ def add(jira: api.Jira, key: str, relation: Relation, other: str) -> None:
     jira.link(relation.type.name, inward, outward)
 
 
-def linking(key: str, other: str) -> tuple[api.Jira, str, str, dict]:
+def linking(key: str, other: str) -> tuple[api.Jira, str, str, dict[str, object]]:
     """The site, the two issues' keys, and the first one's fields. Raises Precondition when
     they're the same issue or either isn't there."""
     settings = config.load()
@@ -86,8 +89,8 @@ def linking(key: str, other: str) -> tuple[api.Jira, str, str, dict]:
     if key == other:
         raise Precondition(f"{key} can't be linked to itself.")
     jira = session.connect(settings)
-    fields = session.fetch(jira, key)["fields"]
-    session.fetch(jira, other)
+    fields = mapping(session.fetch(jira, key).get("fields"))
+    _ = session.fetch(jira, other)
     return jira, key, other, fields
 
 
@@ -112,15 +115,17 @@ def relation_named(jira: api.Jira, relation: str) -> Relation:
     )
 
 
-def existing(fields: dict, relation: Relation, other: str) -> dict | None:
+def existing(
+    fields: Mapping[str, object], relation: Relation, other: str
+) -> dict[str, object] | None:
     """The link among an issue's fields that reads relation other, or None. A link type that
     reads the same both ways matches from either side."""
     sides = {"outwardIssue" if relation.outward else "inwardIssue"}
     if relation.type.inward.casefold() == relation.type.outward.casefold():
         sides = {"outwardIssue", "inwardIssue"}
-    for found in fields.get("issuelinks") or []:
-        if found["type"]["id"] != relation.type.id:
+    for found in mappings(fields.get("issuelinks")):
+        if at(found, "type", "id") != relation.type.id:
             continue
-        if any(found.get(side, {}).get("key") == other for side in sides):
+        if any(at(found, side, "key") == other for side in sides):
             return found
     return None

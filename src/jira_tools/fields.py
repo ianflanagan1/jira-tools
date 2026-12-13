@@ -6,13 +6,16 @@ its schema and any values it allows, so nothing here depends on which screen it 
 """
 
 import difflib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import final
 
 from cli_kit.outcome import Precondition
 
 from jira_tools import adf, api, choices, durations, people
+from jira_tools.json_values import as_listed, as_mapping, as_text, mapping, mappings, number, text
 
 # The field --estimate sets, by its id.
 ESTIMATE = "timetracking"
@@ -46,26 +49,32 @@ RESERVED = {
 LISTED = {"option", "string", "user", "version", "component"}
 
 
+@final
 @dataclass(frozen=True)
 class Changes:
     """The fields to set, by id, as Jira's JSON has them; and the ids of the fields to clear."""
 
-    fields: dict
+    fields: dict[str, object]
     clears: tuple[str, ...]
 
-    def json(self) -> dict:
+    def json(self) -> dict[str, object]:
         """The changes as an edit's fields: each cleared one set to null."""
-        return {**self.fields, **dict.fromkeys(self.clears)}
+        changes = dict(self.fields)
+        for field in self.clears:
+            changes[field] = None
+        return changes
 
-    def differing_from(self, current: dict, units: dict[str, int] | None = None) -> "Changes":
+    def differing_from(
+        self, current: Mapping[str, object], units: dict[str, int] | None = None
+    ) -> "Changes":
         """These changes without those that would leave a field as it is in current, an issue's
         fields. units are the seconds in each unit of a duration on the site, to compare an
         original estimate by, since Jira rewrites one, such as 8h as 1d; without them, an
         estimate is compared as written."""
-        differing = {}
+        differing: dict[str, object] = {}
         for field, value in self.fields.items():
             if field == "timetracking" and units is not None:
-                same = _same_estimate(value, current.get(field), units)
+                same = _same_estimate(mapping(value), current.get(field), units)
             else:
                 same = _same(value, current.get(field))
             if not same:
@@ -73,7 +82,14 @@ class Changes:
         return Changes(differing, tuple(f for f in self.clears if not _empty(current.get(f))))
 
 
-def convert(meta: dict, given: list[str], jira: api.Jira, *, space: str, screen: str) -> Changes:
+def convert(
+    meta: Mapping[str, Mapping[str, object]],
+    given: list[str],
+    jira: api.Jira,
+    *,
+    space: str,
+    screen: str,
+) -> Changes:
     """The changes given asks for, each Name=value: the field named, by its name ignoring case or
     by its id, set to value, read as the field's schema in meta says; or cleared, for an empty
     value. A field that takes several values takes one each time it's given. space is the space
@@ -86,10 +102,11 @@ def convert(meta: dict, given: list[str], jira: api.Jira, *, space: str, screen:
         field = _field(meta, name, screen)
         if field in RESERVED:
             raise Precondition(
-                f"{meta[field].get('name', field)} can't be set with --field.", RESERVED[field]
+                f"{text(meta[field].get('name', field))} can't be set with --field.",
+                RESERVED[field],
             )
         values.setdefault(field, []).append(value)
-    fields: dict = {}
+    fields: dict[str, object] = {}
     clears: list[str] = []
     for field, given_values in values.items():
         value = _value(meta[field], [v for v in given_values if v], jira, space)
@@ -107,14 +124,14 @@ def given(values: list[str], files: list[str], estimate: str | None) -> list[str
     named = [*values, *from_files(files)]
     if estimate is not None:
         named.append(f"{ESTIMATE}={durations.duration(estimate)}")
-    pairs(named)
+    _ = pairs(named)
     return named
 
 
 def pairs(given: list[str]) -> list[tuple[str, str]]:
     """Each of given, Name=value, as its name and value, with the space around each removed.
     Raises Precondition for one without a name."""
-    split = []
+    split: list[tuple[str, str]] = []
     for pair in given:
         name, _, value = pair.partition("=")
         if not name.strip() or "=" not in pair:
@@ -129,7 +146,7 @@ def pairs(given: list[str]) -> list[tuple[str, str]]:
 def from_files(given: list[str]) -> list[str]:
     """Each of given, Name=path, as Name=value, the value the file's contents. Raises Precondition
     for a file that can't be read."""
-    read = []
+    read: list[str] = []
     for name, path in pairs(given):
         try:
             read.append(f"{name}={Path(path).read_text()}")
@@ -138,14 +155,12 @@ def from_files(given: list[str]) -> list[str]:
     return read
 
 
-def _field(meta: dict, name: str, screen: str) -> str:
+def _field(meta: Mapping[str, Mapping[str, object]], name: str, screen: str) -> str:
     """The id of the field in meta that name names. Raises Precondition when none does, or more
     than one."""
     if name.casefold() in (field.casefold() for field in meta):
         return next(field for field in meta if field.casefold() == name.casefold())
-    matches = [
-        f for f, about in meta.items() if about.get("name", "").casefold() == name.casefold()
-    ]
+    matches = [f for f, about in meta.items() if _name(about).casefold() == name.casefold()]
     if len(matches) > 1:
         raise Precondition(
             f"More than one field is named {name!r}: {', '.join(matches)}.",
@@ -157,35 +172,41 @@ def _field(meta: dict, name: str, screen: str) -> str:
             "It has no time tracking: that may be turned off, or not on the screen.",
         )
     if not matches:
-        names = {about.get("name", "").casefold(): about.get("name", "") for about in meta.values()}
+        names = {_name(about).casefold(): _name(about) for about in meta.values()}
         close = difflib.get_close_matches(name.casefold(), names, n=3)
         hint = [f"Did you mean {' or '.join(names[c] for c in close)}?"] if close else []
         raise Precondition(f"{name!r} can't be set on {screen}.", *hint)
     return matches[0]
 
 
-def _value(about: dict, values: list[str], jira: api.Jira, space: str):
+def _name(about: Mapping[str, object]) -> str:
+    """A field's name, as its metadata gives it."""
+    return text(about.get("name", ""))
+
+
+def _value(about: Mapping[str, object], values: list[str], jira: api.Jira, space: str) -> object:
     """The field's value for values, as Jira's JSON has it, or None to clear it."""
-    schema = about.get("schema", {})
+    schema = mapping(about.get("schema", {}))
     kind = schema.get("type")
-    name = about.get("name", "")
+    name = _name(about)
     if not values:
         return None
     if schema.get("custom") == SPRINT:
         return _sprint(_one(name, values), jira, space)
     if kind == "array":
-        if schema.get("items") not in LISTED:
-            raise _unsettable(name, f"array of {schema.get('items')}")
-        items = [_item(about, schema["items"], value, jira, space) for value in values]
+        items_kind = schema.get("items")
+        if items_kind not in LISTED:
+            raise _unsettable(name, f"array of {items_kind}")
+        items = [_item(about, as_text(items_kind), value, jira) for value in values]
         # A list of people is cleared by giving it no one, not none.
         return [item for item in items if item is not None] or None
-    return _item(about, kind, _one(name, values), jira, space)
+    return _item(about, as_text(kind), _one(name, values), jira)
 
 
-def _item(about: dict, kind: str | None, value: str, jira: api.Jira, space: str):
+def _item(about: Mapping[str, object], kind: str | None, value: str, jira: api.Jira) -> object:
     """The value of one of kind, as Jira's JSON has it."""
-    schema = about.get("schema", {})
-    name = about.get("name", "")
+    schema = mapping(about.get("schema", {}))
+    name = _name(about)
     match kind:
         case "string" if schema.get("custom") == CUSTOM + "textarea":
             return adf.from_markdown(value)
@@ -204,9 +225,10 @@ def _item(about: dict, kind: str | None, value: str, jira: api.Jira, space: str)
             return None if user is None else {"accountId": user.account_id}
         case "timetracking":
             return {"originalEstimate": durations.duration(value)}
-        case kind if kind in CHOSEN:
+        case str() if kind in CHOSEN:
             return _chosen(about, CHOSEN[kind], value)
-    raise _unsettable(name, kind)
+        case _:
+            raise _unsettable(name, kind)
 
 
 def _one(name: str, values: list[str]) -> str:
@@ -236,35 +258,37 @@ def _datetime(name: str, value: str) -> str:
     return when.strftime("%Y-%m-%dT%H:%M:%S.000%z")
 
 
-def _chosen(about: dict, key: str, value: str) -> dict:
+def _chosen(about: Mapping[str, object], key: str, value: str) -> dict[str, object]:
     """The one of the field's allowed values that value names, by its key, ignoring case, or its
     id; or value by key, when meta gives no allowed values."""
-    allowed = about.get("allowedValues")
-    if allowed is None:
+    if about.get("allowedValues") is None:
         return {key: value}
+    allowed = mappings(about.get("allowedValues"))
     for choice in allowed:
         if value.casefold() == str(choice.get(key, "")).casefold() or value == choice.get("id"):
-            return {"id": choice["id"]}
+            return {"id": choice.get("id")}
     raise Precondition(
-        f"{about.get('name', '')} can't be {value!r}.",
+        f"{_name(about)} can't be {value!r}.",
         f"It can be: {', '.join(str(choice.get(key)) for choice in allowed)}.",
     )
 
 
-def _sprint(value: str, jira: api.Jira, space: str) -> int:
+def _sprint(value: str, jira: api.Jira, space: str) -> object:
     """The id of the sprint value names: by its id, or by its name, ignoring case, among the
     space's active and future sprints."""
     if value.isdigit():
         return int(value)
-    sprints = {sprint["id"]: sprint for sprint in jira.sprints(space)}
-    matches = [s["id"] for s in sprints.values() if s["name"].casefold() == value.casefold()]
+    sprints = {sprint.get("id"): sprint for sprint in jira.sprints(space)}
+    matches = [
+        s.get("id") for s in sprints.values() if text(s.get("name")).casefold() == value.casefold()
+    ]
     if len(matches) > 1:
         raise Precondition(
             f"More than one sprint is named {value!r}: {', '.join(map(str, matches))}.",
             "Name it by its id instead.",
         )
     if not matches:
-        named = ", ".join(f"{s['name']} ({s['id']})" for s in sprints.values())
+        named = ", ".join(f"{text(s.get('name'))} ({s.get('id')})" for s in sprints.values())
         raise Precondition(
             f"{space} has no active or future sprint named {value!r}.",
             *([f"It has: {named}."] if named else []),
@@ -272,41 +296,53 @@ def _sprint(value: str, jira: api.Jira, space: str) -> int:
     return matches[0]
 
 
-def _unsettable(name: str, kind: str | None) -> Precondition:
+def _unsettable(name: str, kind: object) -> Precondition:
     return Precondition(f"{name} is a field of type {kind}, which jira can't set.")
 
 
-def _same(sent, current) -> bool:
+def _same(sent: object, current: object) -> bool:
     """Whether sent, a field's value as it would be sent, is already current, its value as an
     issue gives it: with more in it, such as an option's name as well as its id."""
-    if isinstance(sent, dict) and sent.get("type") == "doc":
-        return isinstance(current, dict) and adf.to_markdown(sent) == adf.to_markdown(current)
-    if isinstance(sent, dict):
-        return isinstance(current, dict) and all(_same(v, current.get(k)) for k, v in sent.items())
-    if isinstance(sent, list):
-        return (
-            isinstance(current, list)
-            and len(sent) == len(current)
-            and all(any(_same(s, c) for c in current) for s in sent)
+    sent_object = as_mapping(sent)
+    sent_list = as_listed(sent)
+    sent_number = number(sent)
+    if sent_object is not None and sent_object.get("type") == "doc":
+        current_object = as_mapping(current)
+        return current_object is not None and adf.to_markdown(sent_object) == adf.to_markdown(
+            current_object
         )
-    if isinstance(sent, int | float) and isinstance(current, list):
+    if sent_object is not None:
+        current_object = as_mapping(current)
+        return current_object is not None and all(
+            _same(v, current_object.get(k)) for k, v in sent_object.items()
+        )
+    if sent_list is not None:
+        current_list = as_listed(current)
+        return (
+            current_list is not None
+            and len(sent_list) == len(current_list)
+            and all(any(_same(s, c) for c in current_list) for s in sent_list)
+        )
+    if sent_number is not None and as_listed(current) is not None:
         # A sprint is sent as its id, and an issue has its sprints.
-        return any(isinstance(s, dict) and s.get("id") == sent for s in current)
-    if isinstance(sent, int | float):
-        return isinstance(current, int | float) and float(sent) == float(current)
+        return any(s.get("id") == sent for s in mappings(current))
+    if sent_number is not None:
+        current_number = number(current)
+        return current_number is not None and float(sent_number) == float(current_number)
     if sent == current:
         return True
     return _instant(sent) is not None and _instant(sent) == _instant(current)
 
 
-def _same_estimate(sent: dict, current: dict | None, units: dict[str, int]) -> bool:
+def _same_estimate(sent: Mapping[str, object], current: object, units: dict[str, int]) -> bool:
     """Whether sent, an original estimate as it would be sent, is current's, an issue's time
     tracking, in seconds by units."""
-    seconds = (current or {}).get("originalEstimateSeconds")
-    return seconds is not None and durations.seconds(sent["originalEstimate"], units) == seconds
+    seconds = mapping(current).get("originalEstimateSeconds")
+    estimate = text(sent.get("originalEstimate"))
+    return seconds is not None and durations.seconds(estimate, units) == seconds
 
 
-def _instant(value) -> datetime | None:
+def _instant(value: object) -> datetime | None:
     """value as an instant, for a date and time with its offset, or None."""
     if not isinstance(value, str) or "T" not in value:
         return None
@@ -317,5 +353,5 @@ def _instant(value) -> datetime | None:
     return when if when.tzinfo else None
 
 
-def _empty(value) -> bool:
+def _empty(value: object) -> bool:
     return value is None or value in ("", [], {})

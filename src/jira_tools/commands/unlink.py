@@ -7,6 +7,7 @@ from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo
 
 from jira_tools.commands.link import existing, linking, relation_named
+from jira_tools.json_values import text
 
 _DESCRIPTION = """\
 Removes the link that reads, from the issue, relation the other one, such as "is blocked by",
@@ -52,5 +53,5 @@ def unlink(key: str, relation: str, other: str) -> Done | NothingToDo:
     link = existing(fields, found, other)
     if link is None:
         return NothingToDo(f"Not linked: {stated}.")
-    jira.unlink(link["id"])
+    jira.unlink(text(link.get("id")))
     return Done(f"Unlinked: {stated}.", jira.issue_link(key).url)

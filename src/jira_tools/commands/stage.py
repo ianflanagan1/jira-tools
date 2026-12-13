@@ -2,12 +2,14 @@
 
 import argparse
 import re
+from collections.abc import Mapping
 from typing import final
 
 from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf, config, keys, session, stages
+from jira_tools.json_values import mapping
 
 _DESCRIPTION = """\
 Says which stage of our process the issue is at, or moves it to stage:
@@ -57,7 +59,7 @@ def stage(key: str, wanted: str | None = None) -> Done | NothingToDo:
     settings = config.load()
     key = keys.issue_key(key, settings.space)
     jira = session.connect(settings)
-    fields = session.fetch(jira, key)["fields"]
+    fields = mapping(session.fetch(jira, key).get("fields"))
     now = stages.current(fields, settings.stages)
     if wanted is None:
         return NothingToDo(f"{key} is at {now}." if now else f"{key} has no stage.")
@@ -74,7 +76,9 @@ def stage(key: str, wanted: str | None = None) -> Done | NothingToDo:
     return Done(f"Moved {key} to {wanted}.", jira.issue_link(key).url)
 
 
-def has_open_questions(fields: dict) -> bool:
+def has_open_questions(fields: Mapping[str, object]) -> bool:
     """Whether the issue's description has an Open questions section."""
-    markdown = adf.to_markdown(fields.get("description") or {})
-    return re.search(r"^#+\s+Open questions\s*$", markdown, re.M | re.I) is not None
+    markdown = adf.to_markdown(mapping(fields.get("description")))
+    return (
+        re.search(r"^#+\s+Open questions\s*$", markdown, re.MULTILINE | re.IGNORECASE) is not None
+    )

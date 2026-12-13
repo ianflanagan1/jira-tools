@@ -1,4 +1,4 @@
-"""A fake Jira site for the commands' tests. It stands in for api._send and api._upload, keeping
+"""A fake Jira site for the commands' tests. It stands in for api.send and api.upload, keeping
 issues, their comments, attachments, worklogs, watchers and statuses, and people, and the
 settings and the credential store are replaced too."""
 
@@ -222,7 +222,7 @@ class FakeSite:
                 raise Failure(
                     "Jira answered 400.",
                     f"{field}: Field '{field}' cannot be set. It is not on the appropriate"
-                    " screen, or unknown.",
+                    + " screen, or unknown.",
                 )
         for field, meta in screen.items():
             if meta["required"] and not meta["hasDefaultValue"] and field not in given:
@@ -514,6 +514,6 @@ def site(monkeypatch: pytest.MonkeyPatch) -> FakeSite:
 
     monkeypatch.setattr(config, "load", lambda *args, **kwargs: site.settings)
     monkeypatch.setattr(credentials.Token, "read", read)
-    monkeypatch.setattr(api, "_send", site.send)
-    monkeypatch.setattr(api, "_upload", site.upload)
+    monkeypatch.setattr(api, "send", site.send)
+    monkeypatch.setattr(api, "upload", site.upload)
     return site

@@ -3,13 +3,14 @@
 import argparse
 import json
 import sys
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import TextIO, final
 
 from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf, config, durations, keys, session
+from jira_tools.json_values import at, mapping, text
 
 _DESCRIPTION = """\
 Logs time on the issue as you: duration, such as 1h 30m, 2d or 45m, in weeks, days, hours and
@@ -78,18 +79,21 @@ def log(
     stdin: TextIO | None = None,
     now: datetime | None = None,
 ) -> Done | NothingToDo:
-    stdin = stdin or sys.stdin
-    markdown = "" if stdin.isatty() else stdin.read().strip()
+    source = stdin or sys.stdin
+    markdown = "" if source.isatty() else source.read().strip()
     spent = durations.duration(duration)
     if spent == "0m":
         raise Precondition("No time to log.", "Give a duration, such as 1h 30m.")
     if remaining is not None:
         remaining = durations.duration(remaining)
-    start = (_started(started) if started else (now or datetime.now())).astimezone()
+    start = (_started(started) if started else (now or datetime.now(UTC))).astimezone()
     start = start.replace(second=0, microsecond=0)
     settings = config.load()
     key = keys.issue_key(key, settings.space)
-    worklog: dict = {"timeSpent": spent, "started": start.strftime("%Y-%m-%dT%H:%M:%S.000%z")}
+    worklog: dict[str, object] = {
+        "timeSpent": spent,
+        "started": start.strftime("%Y-%m-%dT%H:%M:%S.000%z"),
+    }
     if markdown:
         worklog["comment"] = adf.from_markdown(markdown)
 
@@ -105,12 +109,12 @@ def log(
     # Jira rewrites the time spent in its largest units, 10h as 1d 2h, so it's compared in
     # seconds, by the site's working day and week.
     seconds = durations.seconds(spent, jira.time_units())
-    reads = adf.to_markdown(worklog.get("comment") or {})
+    reads = adf.to_markdown(mapping(worklog.get("comment")))
     if any(
-        w.get("author", {}).get("accountId") == me
+        at(w, "author", "accountId") == me
         and w.get("timeSpentSeconds") == seconds
-        and _minute(w["started"]) == start
-        and adf.to_markdown(w.get("comment") or {}) == reads
+        and _minute(text(w.get("started"))) == start
+        and adf.to_markdown(mapping(w.get("comment"))) == reads
         for w in worklogs
     ):
         return NothingToDo(f"Already logged {spent} on {key} from {start:%Y-%m-%d %H:%M}.")
@@ -122,7 +126,7 @@ def _started(text: str) -> datetime:
     when it names none."""
     for form in STARTED:
         try:
-            return datetime.strptime(text.strip(), form)
+            return datetime.strptime(text.strip(), form).astimezone()
         except ValueError:
             pass
     raise Precondition(

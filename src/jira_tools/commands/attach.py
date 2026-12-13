@@ -10,6 +10,7 @@ from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import config, keys, pasted
 from jira_tools import session as connection
+from jira_tools.json_values import at, mappings
 
 _DESCRIPTION = """\
 Uploads each file to the issue, and with --session, the images pasted into that Claude Code
@@ -81,7 +82,9 @@ def attach(
     jira = connection.connect(settings)
     issue = connection.fetch(jira, key)
 
-    there = {(a["filename"], a["size"]) for a in issue["fields"].get("attachment") or []}
+    there = {
+        (a.get("filename"), a.get("size")) for a in mappings(at(issue, "fields", "attachment"))
+    }
     attached: list[str] = []
     skipped: list[str] = []
     for name, content in contents:
@@ -89,7 +92,7 @@ def attach(
             if name not in attached + skipped:
                 skipped.append(name)
             continue
-        jira.attach(key, name, content)
+        _ = jira.attach(key, name, content)
         there.add((name, len(content)))
         attached.append(name)
         outcome.changed(f"Attached {name}.")

@@ -26,4 +26,5 @@ def duration(text: str) -> str:
 
 def seconds(duration: str, units: dict[str, int]) -> int:
     """The seconds in duration, written as Jira writes it, with units the seconds in each unit."""
-    return sum(int(n) * units[unit] for n, unit in re.findall(r"(\d+)([wdhm])", duration))
+    parts = re.finditer(r"(\d+)([wdhm])", duration)
+    return sum(int(part[1]) * units[part[2]] for part in parts)

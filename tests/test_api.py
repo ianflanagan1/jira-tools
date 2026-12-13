@@ -2,12 +2,10 @@
 assigning, linking and watching issues, linking them to web pages, and logging time on them."""
 
 import base64
-import email
 import email.policy
-import io
 import json
-import urllib.error
-import urllib.request
+from email.message import EmailMessage
+from email.parser import BytesParser
 
 import pytest
 from cli_kit.credentials import Credential
@@ -25,13 +23,14 @@ from jira_tools.api import (
     User,
     Watchers,
 )
+from jira_tools.json_values import decode
 
 SITE = "https://me.atlassian.net"
 CREDENTIAL = Credential("me@example.com", "the-token")
 
 
 class FakeJira:
-    """What _send was asked, and the answers it gives in turn."""
+    """What send was asked, and the answers it gives in turn."""
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, dict]] = []
@@ -52,8 +51,8 @@ class FakeJira:
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> FakeJira:
     fake = FakeJira()
-    monkeypatch.setattr(api, "_send", fake.send)
-    monkeypatch.setattr(api, "_upload", fake.upload)
+    monkeypatch.setattr(api, "send", fake.send)
+    monkeypatch.setattr(api, "upload", fake.upload)
     return fake
 
 
@@ -82,7 +81,7 @@ def test_searches_the_spaces_open_issues_with_every_label(fake):
             f"{SITE}/rest/api/3/search/jql",
             {
                 "jql": 'project = "WEB" AND statusCategory != Done'
-                ' AND labels = "deferred" AND labels = "review"',
+                + ' AND labels = "deferred" AND labels = "review"',
                 "fields": ["summary"],
                 "maxResults": 100,
             },
@@ -242,7 +241,7 @@ def test_lists_the_open_issues_assigned_to_you_in_a_space_most_recently_updated_
     assert jira().open_assigned_to_me("WEB") == [{"key": "WEB-3", "fields": {}}]
     assert fake.sent[0][2] == {
         "jql": 'project = "WEB" AND assignee = currentUser() AND statusCategory != Done'
-        " ORDER BY updated DESC",
+        + " ORDER BY updated DESC",
         "fields": ["summary", "status", "issuetype"],
         "maxResults": 100,
     }
@@ -591,79 +590,78 @@ def test_a_key_is_quoted_in_the_url(fake):
     assert fake.sent[0][1] == f"{SITE}/rest/api/3/issue/WEB%201%2Fx/transitions"
 
 
-# _send, with urllib replaced
-
-
-class Response(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
+# send and upload, with deliver replaced
 
 
 def answering(
-    monkeypatch: pytest.MonkeyPatch, outcome, headers: dict[str, str] | None = None
-) -> list[urllib.request.Request]:
-    requests: list[urllib.request.Request] = []
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: object,
+    headers: dict[str, str] | None = None,
+) -> list[api.Request]:
+    """Replaces deliver: each request is kept, and answered with outcome, as JSON with headers;
+    or outcome itself, a response or an error to raise."""
+    requests: list[api.Request] = []
 
-    def urlopen(request: urllib.request.Request):
+    def deliver(request: api.Request) -> api.Response:
         requests.append(request)
-        if isinstance(outcome, Exception):
+        if isinstance(outcome, OSError):
             raise outcome
-        response = Response(json.dumps(outcome).encode())
-        response.headers = headers or {}
-        return response
+        if isinstance(outcome, api.Response):
+            return outcome
+        return api.Response(200, headers or {}, json.dumps(outcome).encode())
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(api, "deliver", deliver)
     return requests
 
 
 def http_error(
-    code: int, body: dict | str, headers: dict[str, str] | None = None
-) -> urllib.error.HTTPError:
+    code: int, body: dict[str, object] | str, headers: dict[str, str] | None = None
+) -> api.Response:
     content = body if isinstance(body, str) else json.dumps(body)
-    return urllib.error.HTTPError(
-        f"{SITE}/x",
-        code,
-        "error",
-        headers or {},  # type: ignore[arg-type]
-        io.BytesIO(content.encode()),  # type: ignore[arg-type]
-    )
+    return api.Response(code, headers or {}, content.encode())
 
 
-def test_sends_json_and_returns_the_answer(monkeypatch):
+def sent_json(request: api.Request) -> object:
+    assert request.data is not None
+    return decode(request.data)
+
+
+def test_sends_json_and_returns_the_answer(monkeypatch: pytest.MonkeyPatch):
     requests = answering(monkeypatch, {"key": "WEB-1"})
-    assert api._send("POST", f"{SITE}/x", "Basic abc", {"a": 1}) == {"key": "WEB-1"}
+    assert api.send("POST", f"{SITE}/x", "Basic abc", {"a": 1}) == {"key": "WEB-1"}
     request = requests[0]
-    assert request.get_method() == "POST"
-    assert json.loads(request.data) == {"a": 1}
-    assert request.get_header("Authorization") == "Basic abc"
-    assert request.get_header("Content-type") == "application/json"
-    assert request.get_header("Accept") == "application/json"
+    assert request.method == "POST"
+    assert sent_json(request) == {"a": 1}
+    assert request.headers.get("Authorization") == "Basic abc"
+    assert request.headers.get("Content-Type") == "application/json"
+    assert request.headers.get("Accept") == "application/json"
 
 
-def test_a_string_body_is_sent_as_a_json_string(monkeypatch):
+def test_a_string_body_is_sent_as_a_json_string(monkeypatch: pytest.MonkeyPatch):
     requests = answering(monkeypatch, {})
-    api._send("POST", f"{SITE}/x", "Basic abc", "a1")
+    _ = api.send("POST", f"{SITE}/x", "Basic abc", "a1")
     assert requests[0].data == b'"a1"'
-    assert requests[0].get_header("Content-type") == "application/json"
+    assert requests[0].headers.get("Content-Type") == "application/json"
 
 
-def test_a_refused_token_is_a_precondition(monkeypatch):
-    answering(monkeypatch, http_error(401, ""))
+def test_a_refused_token_is_a_precondition(monkeypatch: pytest.MonkeyPatch):
+    _ = answering(monkeypatch, http_error(401, ""))
     with pytest.raises(Precondition) as raised:
-        api._send("POST", f"{SITE}/x", "Basic abc", {})
+        _ = api.send("POST", f"{SITE}/x", "Basic abc", {})
     assert raised.value.message == "Jira refused the API token."
 
 
-def test_a_forbidden_request_is_a_failure_of_its_own_kind_with_jiras_messages(monkeypatch):
+def test_a_forbidden_request_is_a_failure_of_its_own_kind_with_jiras_messages(
+    monkeypatch: pytest.MonkeyPatch,
+):
     # Jira answers 403 to a signed-in user who isn't allowed to do something, such as attach a
     # file larger than the site allows: the token is fine.
-    body = {"errorMessages": ["You do not have permission to create attachments for this issue."]}
-    answering(monkeypatch, http_error(403, body))
+    body: dict[str, object] = {
+        "errorMessages": ["You do not have permission to create attachments for this issue."]
+    }
+    _ = answering(monkeypatch, http_error(403, body))
     with pytest.raises(Forbidden) as raised:
-        api._send("POST", f"{SITE}/x", "Basic abc", {})
+        _ = api.send("POST", f"{SITE}/x", "Basic abc", {})
     assert [raised.value.message, *raised.value.details] == [
         "Jira answered 403.",
         "You do not have permission to create attachments for this issue.",
@@ -677,26 +675,29 @@ def test_a_forbidden_request_is_a_failure_of_its_own_kind_with_jiras_messages(mo
 SIGN_IN_FAILED = {"X-Seraph-LoginReason": "AUTHENTICATED_FAILED"}
 
 
-def test_an_answer_given_without_signing_in_is_a_refused_token(monkeypatch):
-    answering(monkeypatch, {"issues": []}, SIGN_IN_FAILED)
+def test_an_answer_given_without_signing_in_is_a_refused_token(monkeypatch: pytest.MonkeyPatch):
+    _ = answering(monkeypatch, {"issues": []}, SIGN_IN_FAILED)
     with pytest.raises(Precondition) as raised:
-        api._send("POST", f"{SITE}/x", "Basic abc", {})
+        _ = api.send("POST", f"{SITE}/x", "Basic abc", {})
     assert raised.value.message == "Jira refused the API token."
 
 
-def test_an_error_given_without_signing_in_is_a_refused_token(monkeypatch):
-    body = {"errors": {"project": "The target project doesn't exist."}}
-    answering(monkeypatch, http_error(400, body, SIGN_IN_FAILED))
+def test_an_error_given_without_signing_in_is_a_refused_token(monkeypatch: pytest.MonkeyPatch):
+    body: dict[str, object] = {"errors": {"project": "The target project doesn't exist."}}
+    _ = answering(monkeypatch, http_error(400, body, SIGN_IN_FAILED))
     with pytest.raises(Precondition) as raised:
-        api._send("POST", f"{SITE}/x", "Basic abc", {})
+        _ = api.send("POST", f"{SITE}/x", "Basic abc", {})
     assert raised.value.message == "Jira refused the API token."
 
 
-def test_another_error_is_a_failure_with_jiras_messages(monkeypatch):
-    body = {"errorMessages": ["Bad JQL."], "errors": {"issuetype": "Specify a valid type."}}
-    answering(monkeypatch, http_error(400, body))
+def test_another_error_is_a_failure_with_jiras_messages(monkeypatch: pytest.MonkeyPatch):
+    body: dict[str, object] = {
+        "errorMessages": ["Bad JQL."],
+        "errors": {"issuetype": "Specify a valid type."},
+    }
+    _ = answering(monkeypatch, http_error(400, body))
     with pytest.raises(Failure) as raised:
-        api._send("POST", f"{SITE}/x", "Basic abc", {})
+        _ = api.send("POST", f"{SITE}/x", "Basic abc", {})
     assert [raised.value.message, *raised.value.details] == [
         "Jira answered 400.",
         "Bad JQL.",
@@ -704,23 +705,26 @@ def test_another_error_is_a_failure_with_jiras_messages(monkeypatch):
     ]
 
 
-def form(request: urllib.request.Request) -> list[email.message.Message]:
+def form(request: api.Request) -> list[EmailMessage]:
     """The parts of request's multipart/form-data body, as a mail reader parses them."""
-    head = f"Content-Type: {request.get_header('Content-type')}\r\n\r\n".encode()
-    message = email.message_from_bytes(head + request.data, policy=email.policy.HTTP)
+    assert request.data is not None
+    head = f"Content-Type: {request.headers['Content-Type']}\r\n\r\n".encode()
+    message = BytesParser(EmailMessage, policy=email.policy.HTTP).parsebytes(head + request.data)
     assert message.is_multipart()
     return list(message.iter_parts())
 
 
-def test_uploads_a_file_as_a_form_part_named_file_and_returns_the_answer(monkeypatch):
+def test_uploads_a_file_as_a_form_part_named_file_and_returns_the_answer(
+    monkeypatch: pytest.MonkeyPatch,
+):
     requests = answering(monkeypatch, [{"id": "10001"}])
     content = bytes(range(256)) + b"\r\n--"
-    assert api._upload(f"{SITE}/x", "Basic abc", "trace.txt", content) == [{"id": "10001"}]
+    assert api.upload(f"{SITE}/x", "Basic abc", "trace.txt", content) == [{"id": "10001"}]
     request = requests[0]
-    assert request.get_method() == "POST"
-    assert request.get_header("Authorization") == "Basic abc"
-    assert request.get_header("Accept") == "application/json"
-    assert request.get_header("X-atlassian-token") == "no-check"
+    assert request.method == "POST"
+    assert request.headers.get("Authorization") == "Basic abc"
+    assert request.headers.get("Accept") == "application/json"
+    assert request.headers.get("X-Atlassian-Token") == "no-check"
     [part] = form(request)
     assert part.get_param("name", header="content-disposition") == "file"
     assert part.get_filename() == "trace.txt"
@@ -728,62 +732,57 @@ def test_uploads_a_file_as_a_form_part_named_file_and_returns_the_answer(monkeyp
     assert part.get_payload(decode=True) == content
 
 
-def test_an_uploaded_files_name_is_sent_as_a_browser_sends_it(monkeypatch):
+def test_an_uploaded_files_name_is_sent_as_a_browser_sends_it(monkeypatch: pytest.MonkeyPatch):
     requests = answering(monkeypatch, [{"id": "10001"}])
-    api._upload(f"{SITE}/x", "Basic abc", 'say "café"\n.bin', b"x")
+    _ = api.upload(f"{SITE}/x", "Basic abc", 'say "café"\n.bin', b"x")
     disposition = 'form-data; name="file"; filename="say %22café%22%0A.bin"'
-    assert f"Content-Disposition: {disposition}\r\n".encode() in requests[0].data
+    assert f"Content-Disposition: {disposition}\r\n".encode() in (requests[0].data or b"")
     [part] = form(requests[0])
     assert part.get_content_type() == "application/octet-stream"
 
 
-def test_an_upload_has_the_same_errors_as_any_other_request(monkeypatch):
-    answering(monkeypatch, http_error(401, ""))
+def test_an_upload_has_the_same_errors_as_any_other_request(monkeypatch: pytest.MonkeyPatch):
+    _ = answering(monkeypatch, http_error(401, ""))
     with pytest.raises(Precondition):
-        api._upload(f"{SITE}/x", "Basic abc", "a.txt", b"")
-    answering(monkeypatch, http_error(404, {"errorMessages": ["Issue does not exist."]}))
+        _ = api.upload(f"{SITE}/x", "Basic abc", "a.txt", b"")
+    _ = answering(monkeypatch, http_error(404, {"errorMessages": ["Issue does not exist."]}))
     with pytest.raises(NotFound):
-        api._upload(f"{SITE}/x", "Basic abc", "a.txt", b"")
+        _ = api.upload(f"{SITE}/x", "Basic abc", "a.txt", b"")
 
 
-def test_a_request_without_a_body_sends_none(monkeypatch):
+def test_a_request_without_a_body_sends_none(monkeypatch: pytest.MonkeyPatch):
     requests = answering(monkeypatch, {"accountId": "a1"})
-    assert api._send("GET", f"{SITE}/x", "Basic abc", None) == {"accountId": "a1"}
-    assert requests[0].get_method() == "GET"
+    assert api.send("GET", f"{SITE}/x", "Basic abc", None) == {"accountId": "a1"}
+    assert requests[0].method == "GET"
     assert requests[0].data is None
-    assert requests[0].get_header("Content-type") is None
+    assert requests[0].headers.get("Content-Type") is None
 
 
-def test_an_empty_answer_is_an_empty_object(monkeypatch):
-    def urlopen(request):
-        response = Response(b"")
-        response.headers = {}
-        return response
-
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    assert api._send("PUT", f"{SITE}/x", "Basic abc", {"accountId": None}) == {}
+def test_an_empty_answer_is_an_empty_object(monkeypatch: pytest.MonkeyPatch):
+    _ = answering(monkeypatch, api.Response(200, {}, b""))
+    assert api.send("PUT", f"{SITE}/x", "Basic abc", {"accountId": None}) == {}
 
 
-def test_not_found_is_a_failure_of_its_own_kind(monkeypatch):
-    body = {"errorMessages": ["Issue does not exist or you do not have permission to see it."]}
-    answering(monkeypatch, http_error(404, body))
+def test_not_found_is_a_failure_of_its_own_kind(monkeypatch: pytest.MonkeyPatch):
+    message = "Issue does not exist or you do not have permission to see it."
+    _ = answering(monkeypatch, http_error(404, {"errorMessages": [message]}))
     with pytest.raises(NotFound) as raised:
-        api._send("GET", f"{SITE}/x", "Basic abc", None)
+        _ = api.send("GET", f"{SITE}/x", "Basic abc", None)
     assert isinstance(raised.value, Failure)
-    assert raised.value.details == (body["errorMessages"][0],)
+    assert raised.value.details == (message,)
 
 
-def test_an_error_whose_body_is_not_json_shows_the_body(monkeypatch):
-    answering(monkeypatch, http_error(502, "Bad gateway"))
+def test_an_error_whose_body_is_not_json_shows_the_body(monkeypatch: pytest.MonkeyPatch):
+    _ = answering(monkeypatch, http_error(502, "Bad gateway"))
     with pytest.raises(Failure) as raised:
-        api._send("POST", f"{SITE}/x", "Basic abc", {})
+        _ = api.send("POST", f"{SITE}/x", "Basic abc", {})
     assert raised.value.details == ("Bad gateway",)
 
 
-def test_an_unreachable_site_is_a_failure(monkeypatch):
-    answering(monkeypatch, urllib.error.URLError("nodename nor servname provided"))
+def test_an_unreachable_site_is_a_failure(monkeypatch: pytest.MonkeyPatch):
+    _ = answering(monkeypatch, OSError("nodename nor servname provided"))
     with pytest.raises(Failure) as raised:
-        api._send("POST", f"{SITE}/x", "Basic abc", {})
+        _ = api.send("POST", f"{SITE}/x", "Basic abc", {})
     assert [raised.value.message, *raised.value.details] == [
         "Can't reach me.atlassian.net.",
         "nodename nor servname provided",

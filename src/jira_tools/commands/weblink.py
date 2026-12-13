@@ -8,6 +8,7 @@ from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import api, config, keys, session
+from jira_tools.json_values import at
 
 _DESCRIPTION = """\
 Links the issue to a web page, such as a pull request or a document, titled <title>, or by its
@@ -56,7 +57,7 @@ def weblink(key: str, url: str, title: str | None = None) -> Done | NothingToDo:
         )
     title = title or url
     jira, key, found = web_links_to(key, url)
-    if any(link["object"].get("title") == title for link in found):
+    if any(at(link, "object", "title") == title for link in found):
         return NothingToDo(f"{key} already links to {url}.")
     if found:
         jira.retitle_web_link(key, found[0], title)
@@ -65,15 +66,15 @@ def weblink(key: str, url: str, title: str | None = None) -> Done | NothingToDo:
     return Done(f"Linked {key} to {url}.", jira.issue_link(key).url)
 
 
-def web_links_to(key: str, url: str) -> tuple[api.Jira, str, list[dict]]:
+def web_links_to(key: str, url: str) -> tuple[api.Jira, str, list[dict[str, object]]]:
     """The site, the issue's key, and its web links to url. Raises Precondition when the issue
     isn't there."""
     settings = config.load()
     key = keys.issue_key(key, settings.space)
     jira = session.connect(settings)
-    session.fetch(jira, key)
+    _ = session.fetch(jira, key)
     return (
         jira,
         key,
-        [link for link in jira.web_links(key) or [] if link["object"].get("url") == url],
+        [link for link in jira.web_links(key) or [] if at(link, "object", "url") == url],
     )

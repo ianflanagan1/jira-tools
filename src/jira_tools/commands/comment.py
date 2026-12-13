@@ -3,12 +3,14 @@
 import argparse
 import json
 import sys
+from collections.abc import Mapping
 from typing import TextIO, final
 
 from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf, api, config, keys, session
+from jira_tools.json_values import mapping, text
 
 _DESCRIPTION = """\
 Adds the Markdown on stdin to the issue as a comment from you. It isn't added again while the
@@ -76,7 +78,9 @@ def comment(key: str, *, dry_run: bool = False, stdin: TextIO | None = None) -> 
     comments = _comments(jira, key)
     me = jira.myself().account_id
     reads = adf.to_markdown(body)
-    if any(_author(c) == me and adf.to_markdown(c.get("body", {})) == reads for c in comments):
+    if any(
+        _author(c) == me and adf.to_markdown(mapping(c.get("body", {}))) == reads for c in comments
+    ):
         return NothingToDo(f"Already commented on {key}.")
     return Done(f"Commented on {key}.", jira.add_comment(key, body))
 
@@ -97,7 +101,7 @@ def edit(
     found = _yours(jira, key, comment_id)
     if found is None:
         raise Precondition(f"{key} has no comment {comment_id}.", f"See its ids: jira view {key}")
-    if adf.to_markdown(found.get("body", {})) == adf.to_markdown(body):
+    if adf.to_markdown(mapping(found.get("body", {}))) == adf.to_markdown(body):
         return NothingToDo(f"Comment {comment_id} on {key} already reads so.")
     return Done(f"Edited comment {comment_id} on {key}.", jira.edit_comment(key, comment_id, body))
 
@@ -114,28 +118,28 @@ def delete(key: str, comment_id: str) -> Done | NothingToDo:
     return Done(f"Deleted comment {comment_id} from {key}.", jira.issue_link(key).url)
 
 
-def _read(stdin: TextIO | None) -> dict:
+def _read(stdin: TextIO | None) -> dict[str, object]:
     """The Markdown on stdin, as an ADF document. Raises Precondition when there's none."""
-    stdin = stdin or sys.stdin
-    markdown = "" if stdin.isatty() else stdin.read().strip()
+    source = stdin or sys.stdin
+    markdown = "" if source.isatty() else source.read().strip()
     if not markdown:
         raise Precondition("The comment is empty.", "Give it as Markdown on stdin.")
     return adf.from_markdown(markdown)
 
 
-def _comments(jira: api.Jira, key: str) -> list[dict]:
+def _comments(jira: api.Jira, key: str) -> list[dict[str, object]]:
     comments = jira.comments(key)
     if comments is None:
         raise session.missing(key)
     return comments
 
 
-def _yours(jira: api.Jira, key: str, comment_id: str) -> dict | None:
+def _yours(jira: api.Jira, key: str, comment_id: str) -> dict[str, object] | None:
     """The issue's comment with comment_id, or None when it has none. Raises Precondition when
     it's someone else's."""
     found = next((c for c in _comments(jira, key) if c.get("id") == comment_id), None)
     if found is not None and _author(found) != jira.myself().account_id:
-        author = found.get("author", {}).get("displayName", "someone else")
+        author = text(mapping(found.get("author", {})).get("displayName", "someone else"))
         raise Precondition(
             f"Comment {comment_id} on {key} is {author}'s, not yours.",
             "jira edits and deletes only your own comments.",
@@ -143,5 +147,5 @@ def _yours(jira: api.Jira, key: str, comment_id: str) -> dict | None:
     return found
 
 
-def _author(comment: dict) -> str | None:
-    return comment.get("author", {}).get("accountId")
+def _author(comment: Mapping[str, object]) -> object:
+    return mapping(comment.get("author", {})).get("accountId")

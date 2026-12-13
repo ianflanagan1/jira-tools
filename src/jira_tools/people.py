@@ -13,6 +13,13 @@ def person(jira: api.Jira, who: str) -> api.User | None:
             return jira.myself()
         case "none":
             return None
+        case _:
+            return _matching(jira, who)
+
+
+def _matching(jira: api.Jira, who: str) -> api.User:
+    """The one person in Jira whose name or email who matches. Raises Precondition when no one
+    does, or more than one."""
     matches = jira.find_users(who)
     exact = [
         p for p in matches if who.casefold() in (p.name.casefold(), (p.email or "").casefold())

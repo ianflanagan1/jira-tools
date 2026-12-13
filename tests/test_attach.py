@@ -120,7 +120,7 @@ def test_an_upload_that_fails_after_another_says_what_was_attached(
         uploads.append(name)
         return site.upload(url, auth, name, content)
 
-    monkeypatch.setattr(api, "_upload", upload)
+    monkeypatch.setattr(api, "upload", upload)
     first, second = files("trace.txt"), files("huge.bin")
     assert jira(["attach", "WEB-12", first, second]) == 1
     assert (

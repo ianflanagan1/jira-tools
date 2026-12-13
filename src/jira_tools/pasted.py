@@ -10,17 +10,22 @@ in subagents' sidechains, aren't pasted ones.
 
 import base64
 import binascii
-import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import final
 
+import msgspec
 from cli_kit.outcome import Precondition
+
+from jira_tools.json_values import as_mapping, at, decode, mapping, mappings, text
 
 EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 
 
+@final
 @dataclass(frozen=True)
 class Image:
     number: int
@@ -38,20 +43,21 @@ def images(session: str) -> list[Image]:
     found: list[Image] = []
     for line in transcript(session).read_text().splitlines():
         try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
+            entry = as_mapping(decode(line.encode()))
+        except msgspec.DecodeError:
             continue
-        if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isSidechain"):
+        if entry is None or entry.get("type") != "user" or entry.get("isSidechain"):
             continue
-        content = (entry.get("message") or {}).get("content")
-        blocks = [c for c in content if _pasted(c)] if isinstance(content, list) else []
-        for block in blocks:
-            source = block["source"]
+        for block in mappings(at(entry, "message", "content")):
+            if not _pasted(block):
+                continue
+            source = mapping(block.get("source"))
             try:
-                data = base64.b64decode(source["data"], validate=True)
+                data = base64.b64decode(text(source.get("data")), validate=True)
             except (binascii.Error, ValueError):
                 continue
-            found.append(Image(len(found) + 1, source.get("media_type", "image/png"), data))
+            media_type = source.get("media_type", "image/png")
+            found.append(Image(len(found) + 1, text(media_type), data))
     return found
 
 
@@ -65,11 +71,11 @@ def transcript(session: str) -> Path:
     raise Precondition(f"No Claude Code session {session}.")
 
 
-def _pasted(block: object) -> bool:
+def _pasted(block: Mapping[str, object]) -> bool:
+    source = as_mapping(block.get("source"))
     return (
-        isinstance(block, dict)
-        and block.get("type") == "image"
-        and isinstance(block.get("source"), dict)
-        and block["source"].get("type") == "base64"
-        and isinstance(block["source"].get("data"), str)
+        block.get("type") == "image"
+        and source is not None
+        and source.get("type") == "base64"
+        and isinstance(source.get("data"), str)
     )

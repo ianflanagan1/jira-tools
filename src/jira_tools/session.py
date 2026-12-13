@@ -19,7 +19,7 @@ def connect(settings: Config) -> api.Jira:
     return api.Jira(settings.base_url, TOKEN.read())
 
 
-def fetch(jira: api.Jira, key: str) -> dict:
+def fetch(jira: api.Jira, key: str) -> dict[str, object]:
     """The issue with key, with every field. Raises Precondition when there's none to see."""
     issue = jira.issue(key)
     if issue is None:

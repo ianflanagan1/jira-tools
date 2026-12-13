@@ -1,12 +1,23 @@
 """jira view <key>"""
 
 import argparse
+from collections.abc import Mapping, Sequence
 from typing import final
 
 from cli_kit import cli
 from cli_kit.outcome import NothingToDo
 
 from jira_tools import adf, config, keys, session
+from jira_tools.json_values import (
+    as_listed,
+    as_mapping,
+    at,
+    listed,
+    mapping,
+    mappings,
+    number,
+    text,
+)
 
 _DESCRIPTION = """\
 Prints the issue as Markdown: its summary, type, status, resolution, people, labels, dates and
@@ -22,6 +33,7 @@ to work on the issue, so it's also what to give Claude to work on it.
 # values read as a word or two. The rest, such as an issue's rank, are Jira's own workings.
 SIMPLE = {"string", "number", "date", "datetime", "option", "user", "version", "component"}
 SPRINT = "com.pyxis.greenhopper.jira:gh-sprint"
+_KILOBYTE = 1024
 
 
 @final
@@ -54,46 +66,59 @@ def view(key: str) -> NothingToDo:
     comments = jira.comments(key) or []
     web_links = jira.web_links(key)
     print(markdown(issue, comments, jira.issue_link(key).url, web_links))
-    return NothingToDo(f"{key} is {issue['fields']['status']['name']}.")
+    return NothingToDo(f"{key} is {text(at(issue, 'fields', 'status', 'name'))}.")
 
 
 def markdown(
-    issue: dict, comments: list[dict], url: str, web_links: list[dict] | None = None
+    issue: Mapping[str, object],
+    comments: Sequence[Mapping[str, object]],
+    url: str,
+    web_links: Sequence[Mapping[str, object]] | None = None,
 ) -> str:
     """The issue, with its comments and web links, as a Markdown document."""
-    fields = issue["fields"]
-    names = issue.get("names", {})
-    sections = [f"# {issue['key']}: {fields.get('summary', '')}", _facts(fields, url)]
+    fields = mapping(issue.get("fields"))
+    names = {field: text(name) for field, name in mapping(issue.get("names", {})).items()}
+    sections = [
+        f"# {text(issue.get('key'))}: {text(fields.get('summary', ''))}",
+        _facts(fields, url),
+    ]
 
-    description = adf.to_markdown(fields.get("description") or {}, heading_offset=2)
+    description = adf.to_markdown(mapping(fields.get("description")), heading_offset=2)
     sections.append(f"## Description\n\n{description or 'None.'}")
     for field, value in fields.items():
-        if field != "description" and _is_document(value):
-            if text := adf.to_markdown(value, heading_offset=2):
-                sections.append(f"## {names.get(field, field)}\n\n{text}")
-    schemas = issue.get("schema", {})
+        if (
+            field != "description"
+            and _is_document(value)
+            and (found := adf.to_markdown(mapping(value), heading_offset=2))
+        ):
+            sections.append(f"## {names.get(field, field)}\n\n{found}")
+    schemas = mapping(issue.get("schema", {}))
     others = [
-        f"- {names.get(field, field)}: {text}"
+        f"- {names.get(field, field)}: {plain}"
         for field, value in fields.items()
         if field.startswith("customfield_")
-        and _is_simple(schemas.get(field, {}))
+        and _is_simple(mapping(schemas.get(field, {})))
         and not _is_document(value)
-        and (text := _plain(value))
+        and (plain := _plain(value))
     ]
     if others:
         sections.append("## Other fields\n\n" + "\n".join(others))
 
-    subtasks = [f"- {_summary(task)}" for task in fields.get("subtasks") or []]
+    subtasks = [f"- {_summary(task)}" for task in mappings(fields.get("subtasks"))]
     links = [
-        f"- {link['type']['outward']} {_summary(link['outwardIssue'])}"
+        f"- {text(at(link, 'type', 'outward'))} {_summary(mapping(link['outwardIssue']))}"
         if "outwardIssue" in link
-        else f"- {link['type']['inward']} {_summary(link['inwardIssue'])}"
-        for link in fields.get("issuelinks") or []
+        else f"- {text(at(link, 'type', 'inward'))} {_summary(mapping(link.get('inwardIssue')))}"
+        for link in mappings(fields.get("issuelinks"))
     ]
-    web = [f"- [{link['object']['title']}]({link['object']['url']})" for link in web_links or []]
+    web = [
+        f"- [{text(at(link, 'object', 'title'))}]({text(at(link, 'object', 'url'))})"
+        for link in web_links or []
+    ]
     files = [
-        f"- [{file['filename']}]({file['content']}) ({file['mimeType']}, {_size(file['size'])})"
-        for file in fields.get("attachment") or []
+        f"- [{text(file.get('filename'))}]({text(file.get('content'))})"
+        + f" ({text(file.get('mimeType'))}, {_size(number(file.get('size')) or 0)})"
+        for file in mappings(fields.get("attachment"))
     ]
     for heading, lines in (
         ("Subtasks", subtasks),
@@ -107,19 +132,23 @@ def markdown(
     if comments:
         sections.append("## Comments")
         for comment in comments:
-            author = comment.get("author", {}).get("displayName", "Someone")
-            body = adf.to_markdown(comment.get("body") or {}, heading_offset=3)
-            heading = f"{author}, {comment.get('created', '')[:10]} (comment {comment['id']})"
+            author = text(mapping(comment.get("author", {})).get("displayName", "Someone"))
+            body = adf.to_markdown(mapping(comment.get("body")), heading_offset=3)
+            created = text(comment.get("created", ""))[:10]
+            heading = f"{author}, {created} (comment {comment.get('id')})"
             sections.append(f"### {heading}\n\n{body}")
     return "\n\n".join(sections)
 
 
-def _facts(fields: dict, url: str) -> str:
-    def name(value: dict | None) -> str:
-        return (value or {}).get("name") or (value or {}).get("displayName") or ""
+def _facts(fields: Mapping[str, object], url: str) -> str:
+    def name(value: object) -> str:
+        found = mapping(value)
+        return text(found.get("name")) or text(found.get("displayName"))
 
-    def names(values: list) -> str:
-        return ", ".join(value if isinstance(value, str) else name(value) for value in values or [])
+    def names(values: object) -> str:
+        return ", ".join(
+            value if isinstance(value, str) else name(value) for value in listed(values)
+        )
 
     facts = [
         ("Type", name(fields.get("issuetype"))),
@@ -132,37 +161,37 @@ def _facts(fields: dict, url: str) -> str:
         ("Components", names(fields.get("components"))),
         ("Fix versions", names(fields.get("fixVersions"))),
         ("Affects versions", names(fields.get("versions"))),
-        ("Parent", _summary(fields["parent"]) if fields.get("parent") else ""),
-        ("Due", fields.get("duedate") or ""),
+        ("Parent", _summary(mapping(fields["parent"])) if fields.get("parent") else ""),
+        ("Due", text(fields.get("duedate"))),
         *_tracked(fields),
-        ("Created", (fields.get("created") or "")[:10]),
-        ("Updated", (fields.get("updated") or "")[:10]),
+        ("Created", text(fields.get("created"))[:10]),
+        ("Updated", text(fields.get("updated"))[:10]),
         ("URL", url),
     ]
     return "\n".join(f"- {label}: {value}" for label, value in facts if value)
 
 
-def _tracked(fields: dict) -> list[tuple[str, str]]:
+def _tracked(fields: Mapping[str, object]) -> list[tuple[str, str]]:
     """The time estimated, spent and remaining on the issue, as Jira writes it, and how many
     people watch it."""
-    time = fields.get("timetracking") or {}
+    time = mapping(fields.get("timetracking"))
+    watchers = at(fields, "watches", "watchCount")
     return [
-        ("Original estimate", time.get("originalEstimate") or ""),
-        ("Time spent", time.get("timeSpent") or ""),
-        ("Remaining", time.get("remainingEstimate") or ""),
-        ("Watchers", str((fields.get("watches") or {}).get("watchCount") or "")),
+        ("Original estimate", text(time.get("originalEstimate"))),
+        ("Time spent", text(time.get("timeSpent"))),
+        ("Remaining", text(time.get("remainingEstimate"))),
+        ("Watchers", str(watchers or "")),
     ]
 
 
-def _summary(issue: dict) -> str:
+def _summary(issue: Mapping[str, object]) -> str:
     """Another issue in one line: its key, status and summary."""
-    fields = issue.get("fields", {})
-    return (
-        f"{issue['key']} ({fields.get('status', {}).get('name', '')}): {fields.get('summary', '')}"
-    )
+    fields = mapping(issue.get("fields", {}))
+    status = text(mapping(fields.get("status", {})).get("name", ""))
+    return f"{text(issue.get('key'))} ({status}): {text(fields.get('summary', ''))}"
 
 
-def _is_simple(schema: dict) -> bool:
+def _is_simple(schema: Mapping[str, object]) -> bool:
     if schema.get("type") == "array":
         return schema.get("items") in SIMPLE or schema.get("custom") == SPRINT
     return schema.get("type") in SIMPLE
@@ -171,22 +200,22 @@ def _is_simple(schema: dict) -> bool:
 def _plain(value: object) -> str:
     """A simple field's value as text: an option, version, sprint or person by its name, a list
     of them joined, and a whole number without its decimal point."""
-    if isinstance(value, list):
-        return ", ".join(text for item in value if (text := _plain(item)))
-    if isinstance(value, dict):
-        return str(value.get("value") or value.get("name") or value.get("displayName") or "")
+    if (values := as_listed(value)) is not None:
+        return ", ".join(found for item in values if (found := _plain(item)))
+    if (fields := as_mapping(value)) is not None:
+        return str(fields.get("value") or fields.get("name") or fields.get("displayName") or "")
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return "" if value is None else str(value)
 
 
 def _is_document(value: object) -> bool:
-    return isinstance(value, dict) and value.get("type") == "doc"
+    return mapping(value).get("type") == "doc"
 
 
-def _size(size: int) -> str:
-    if size < 1024:
+def _size(size: float) -> str:
+    if size < _KILOBYTE:
         return f"{size} bytes"
-    if size < 1024 * 1024:
-        return f"{size / 1024:.0f} KB"
-    return f"{size / 1024 / 1024:.1f} MB"
+    if size < _KILOBYTE * _KILOBYTE:
+        return f"{size / _KILOBYTE:.0f} KB"
+    return f"{size / _KILOBYTE / _KILOBYTE:.1f} MB"

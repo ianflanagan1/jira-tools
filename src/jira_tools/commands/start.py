@@ -9,6 +9,7 @@ from cli_kit import cli, outcome
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import config, git, keys, session, stages
+from jira_tools.json_values import at, mapping, text
 
 _DESCRIPTION = """\
 Starts work on the issue, in the git repository in the current folder:
@@ -65,19 +66,18 @@ def start(key: str, directory: Path | None = None) -> Done | NothingToDo:
     settings = config.load()
     key = keys.issue_key(key, settings.space)
     jira = session.connect(settings)
-    fields = session.fetch(jira, key)["fields"]
+    fields = mapping(session.fetch(jira, key).get("fields"))
     me = jira.myself()
 
-    status = fields["status"]
-    if status["statusCategory"]["key"] == "done":
+    if at(fields, "status", "statusCategory", "key") == "done":
         raise Precondition(
-            f"{key} is {status['name']}.",
+            f"{key} is {text(at(fields, 'status', 'name'))}.",
             f"If there's more to do, move it back first: jira move {key} '<status>'",
         )
-    assignee = fields.get("assignee")
-    if assignee and assignee["accountId"] != me.account_id:
+    assignee = mapping(fields.get("assignee"))
+    if assignee and assignee.get("accountId") != me.account_id:
         raise Precondition(
-            f"{key} is assigned to {assignee.get('displayName', 'someone else')}.",
+            f"{key} is assigned to {text(assignee.get('displayName', 'someone else'))}.",
             f"If you're taking it over, assign it to yourself first: jira assign {key}",
         )
     # The move comes after start assigns the issue to you, so it has an assignee by then.
@@ -86,7 +86,7 @@ def start(key: str, directory: Path | None = None) -> Done | NothingToDo:
 
     local = git.local_branch_for(directory, key)
     remote = None if local else git.remote_branch_for(directory, key)
-    branch = local or remote or branch_name(key, fields.get("summary", ""))
+    branch = local or remote or branch_name(key, text(fields.get("summary", "")))
 
     changes = 0
 
@@ -121,7 +121,7 @@ def branch_name(key: str, summary: str) -> str:
     """A new branch's name: key, then the summary's words in lower case, joined by hyphens,
     cut at a word to fit SLUG_LENGTH."""
     slug = ""
-    for word in re.findall(r"[a-z0-9]+", summary.lower()):
+    for word in (found[0] for found in re.finditer(r"[a-z0-9]+", summary.lower())):
         if len(slug) + len(word) + 1 > SLUG_LENGTH:
             break
         slug = f"{slug}-{word}" if slug else word

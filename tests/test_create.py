@@ -67,7 +67,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> Fakes:
     monkeypatch.setattr(config, "load", load)
     monkeypatch.setattr(context, "where", lambda directory: fakes.where)
     monkeypatch.setattr(credentials.Token, "read", read)
-    monkeypatch.setattr(api, "_send", fakes.send)
+    monkeypatch.setattr(api, "send", fakes.send)
     return fakes
 
 
@@ -186,7 +186,7 @@ def test_a_description_with_markdown_jira_would_not_show_is_refused(fakes):
     assert (raised.value.message, *raised.value.details) == (
         "The description has a table, on line 1, which Jira would show as plain text.",
         "Use only paragraphs, headings, - and 1. lists, code blocks, `code`, **bold** and "
-        "[links](url).",
+        + "[links](url).",
     )
     assert fakes.tokens_read == []
 

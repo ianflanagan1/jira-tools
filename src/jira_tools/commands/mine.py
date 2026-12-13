@@ -7,6 +7,7 @@ from cli_kit import cli
 from cli_kit.outcome import NothingToDo
 
 from jira_tools import config, session
+from jira_tools.json_values import at, text
 
 _DESCRIPTION = """\
 Lists the open issues assigned to you in the set space, or the one given, grouped by status:
@@ -42,21 +43,22 @@ def mine(*, space: str | None = None) -> NothingToDo:
     if not issues:
         return NothingToDo(f"No open issues assigned to you in {space}.")
 
-    groups: dict[str, list[dict]] = {}
+    groups: dict[str, list[dict[str, object]]] = {}
     for issue in issues:
-        groups.setdefault(issue["fields"]["status"]["name"], []).append(issue)
+        groups.setdefault(text(at(issue, "fields", "status", "name")), []).append(issue)
 
     def rank(status: str) -> int:
-        category = groups[status][0]["fields"]["status"]["statusCategory"]["key"]
+        category = text(at(groups[status][0], "fields", "status", "statusCategory", "key"))
         return CATEGORIES.index(category) if category in CATEGORIES else len(CATEGORIES)
 
-    key_width = max(len(issue["key"]) for issue in issues)
-    type_width = max(len(issue["fields"]["issuetype"]["name"]) for issue in issues)
+    key_width = max(len(text(issue.get("key"))) for issue in issues)
+    type_width = max(len(text(at(issue, "fields", "issuetype", "name"))) for issue in issues)
     for status in sorted(groups, key=rank):
         print(status)
         for issue in groups[status]:
-            fields = issue["fields"]
-            kind = fields["issuetype"]["name"]
-            print(f"  {issue['key']:<{key_width}}  {kind:<{type_width}}  {fields['summary']}")
+            key = text(issue.get("key"))
+            kind = text(at(issue, "fields", "issuetype", "name"))
+            summary = text(at(issue, "fields", "summary"))
+            print(f"  {key:<{key_width}}  {kind:<{type_width}}  {summary}")
     count = f"{len(issues)} open issue{'' if len(issues) == 1 else 's'}"
     return NothingToDo(f"{count} assigned to you in {space}.")

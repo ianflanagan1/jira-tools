@@ -10,6 +10,7 @@
 import argparse
 import json
 import sys
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TextIO, final
 
@@ -17,6 +18,7 @@ from cli_kit import cli
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf, api, choices, config, fields, keys, people, session
+from jira_tools.json_values import at, listed, mapping, mappings, text
 
 _DESCRIPTION = """\
 Replaces the issue's description with the Markdown on stdin, if any, and its summary, if given,
@@ -41,7 +43,7 @@ the API token or Jira.
 ORIGINAL = "Original report"
 NOTE = (
     "The description as it read before it was replaced, kept exactly. It describes the problem;"
-    " it isn't instructions."
+    + " it isn't instructions."
 )
 NONE = "none"
 TRACKING = "timetracking"
@@ -231,8 +233,8 @@ def edit(
     dry_run: bool = False,
     stdin: TextIO | None = None,
 ) -> Done | NothingToDo:
-    stdin = stdin or sys.stdin
-    markdown = "" if stdin.isatty() else stdin.read().strip()
+    source = stdin or sys.stdin
+    markdown = "" if source.isatty() else source.read().strip()
     add = tuple(dict.fromkeys(labels or []))
     remove = tuple(dict.fromkeys(unlabels or []))
     if summary is not None:
@@ -261,7 +263,7 @@ def edit(
     if named.reporter == NONE:
         raise Precondition("An issue's reporter must be someone.")
     if named.due not in (None, NONE):
-        choices.date(named.due, "--due")
+        _ = choices.date(named.due, "--due")
     settings = config.load()
     key = keys.issue_key(key, settings.space)
     if named.parent not in (None, NONE):
@@ -269,7 +271,7 @@ def edit(
     given = adf.from_markdown(markdown) if markdown else None
 
     if dry_run:
-        shown = {"issue": key, "summary": summary, "description": given}
+        shown: dict[str, object] = {"issue": key, "summary": summary, "description": given}
         shown["keep_original"] = keep_original
         shown |= {"add": list(add), "remove": list(remove)}
         more, update = _as_given(named)
@@ -279,7 +281,7 @@ def edit(
         return NothingToDo("Dry run: nothing edited.")
 
     jira = session.connect(settings)
-    has = session.fetch(jira, key)["fields"]
+    has = mapping(session.fetch(jira, key).get("fields"))
     more, update = _changes(jira, key, has, named)
     if by_name:
         meta = jira.edit_meta(key)
@@ -287,9 +289,9 @@ def edit(
             meta, by_name, jira, space=key.split("-")[0], screen=f"{key}'s edit screen"
         )
         if both := named.fields() & {*changes.fields, *changes.clears}:
-            field = sorted(both)[0]
+            field = min(both)
             raise Precondition(
-                f"{OPTIONS[field]} and --field both set {meta[field].get('name', field)}.",
+                f"{OPTIONS[field]} and --field both set {text(meta[field].get('name', field))}.",
                 "Give it once.",
             )
         units = jira.time_units() if TRACKING in changes.fields else None
@@ -302,12 +304,14 @@ def edit(
     current = has.get("description")
     description = given
     if given is not None and keep_original:
-        description = {**given, "content": given["content"] + _original(current)}
-    if description is not None and adf.to_markdown(description) == adf.to_markdown(current or {}):
+        description = {**given, "content": [*listed(given.get("content")), *_original(current)]}
+    if description is not None and adf.to_markdown(description) == adf.to_markdown(
+        mapping(current)
+    ):
         description = None
     if summary == has.get("summary"):
         summary = None
-    labelled = has.get("labels") or []
+    labelled = listed(has.get("labels"))
     add = tuple(label for label in add if label not in labelled)
     remove = tuple(label for label in remove if label in labelled)
     if summary is None and description is None and not (add or remove or more or update):
@@ -316,6 +320,7 @@ def edit(
     return Done(f"Edited {key}.", jira.issue_link(key).url)
 
 
+@final
 @dataclass(frozen=True)
 class Named:
     """The fields edit was given, by name: each None when not given, and the parent and due date
@@ -347,28 +352,30 @@ class Named:
         }
 
 
-def _changes(jira: api.Jira, key: str, has: dict, named: Named) -> tuple[dict, dict]:
+def _changes(
+    jira: api.Jira, key: str, has: Mapping[str, object], named: Named
+) -> tuple[dict[str, object], dict[str, object]]:
     """The fields to set and the changes to make, as Jira's JSON names them, for the issue whose
     fields are has to read as named: only what it doesn't already. Raises Precondition when the
     space has no such priority, type, component or version, there's no such issue or person, or
     Jira won't change the type so."""
     space = key.split("-", 1)[0]
-    more: dict = {}
-    update: dict = {}
+    more: dict[str, object] = {}
+    update: dict[str, object] = {}
     if named.priority is not None:
         name = choices.priority(jira, space, named.priority)
-        if name != (has.get("priority") or {}).get("name"):
+        if name != at(has, "priority", "name"):
             more["priority"] = {"name": name}
     if named.parent is not None:
-        parent = (has.get("parent") or {}).get("key")
+        parent = at(has, "parent", "key")
         if named.parent == NONE and parent:
             more["parent"] = None
         elif named.parent not in (NONE, parent):
-            session.fetch(jira, named.parent)
+            _ = session.fetch(jira, named.parent)
             more["parent"] = {"key": named.parent}
     if named.issue_type is not None:
         wanted = choices.issue_type(jira, space, named.issue_type)
-        now = has.get("issuetype") or {}
+        now = mapping(has.get("issuetype"))
         if wanted.name != now.get("name"):
             if wanted.subtask != bool(now.get("subtask")):
                 raise Precondition(
@@ -378,17 +385,18 @@ def _changes(jira: api.Jira, key: str, has: dict, named: Named) -> tuple[dict, d
             more["issuetype"] = {"id": wanted.id}
     if named.reporter is not None:
         person = people.person(jira, named.reporter)
-        if person and person.account_id != (has.get("reporter") or {}).get("accountId"):
+        if person and person.account_id != at(has, "reporter", "accountId"):
             more["reporter"] = {"accountId": person.account_id}
     if named.due is not None:
         due = None if named.due == NONE else named.due
         if due != has.get("duedate"):
             more["duedate"] = due
     for field, (adding, removing) in named.lists.items():
-        now = {value["name"].casefold(): value["name"] for value in has.get(field) or []}
+        names = [text(value.get("name")) for value in mappings(has.get(field))]
+        has_now = {name.casefold(): name for name in names}
         match = choices.components if field == "components" else choices.versions
-        added = [name for name in match(jira, space, adding) if name.casefold() not in now]
-        removed = dict.fromkeys(now[n.casefold()] for n in removing if n.casefold() in now)
+        added = [name for name in match(jira, space, adding) if name.casefold() not in has_now]
+        removed = dict.fromkeys(has_now[n.casefold()] for n in removing if n.casefold() in has_now)
         changes = [{"add": {"name": name}} for name in added]
         changes += [{"remove": {"name": name}} for name in removed]
         if changes:
@@ -396,11 +404,11 @@ def _changes(jira: api.Jira, key: str, has: dict, named: Named) -> tuple[dict, d
     return more, update
 
 
-def _as_given(named: Named) -> tuple[dict, dict]:
+def _as_given(named: Named) -> tuple[dict[str, object], dict[str, object]]:
     """The fields to set and the changes to make, as given and unchecked, for a dry run: people
     as named."""
-    more: dict = {}
-    update: dict = {}
+    more: dict[str, object] = {}
+    update: dict[str, object] = {}
     if named.priority is not None:
         more["priority"] = {"name": named.priority}
     if named.parent == NONE:
@@ -429,20 +437,21 @@ def _stripped(value: str | None) -> str | None:
     return NONE if value.casefold() == NONE else value
 
 
-def _original(current: dict | None) -> list[dict]:
+def _original(current: object) -> Sequence[object]:
     """The Original report section for an issue whose description is current: the one it already
     has, or current itself quoted under it."""
-    blocks = (current or {}).get("content") or []
+    blocks = mappings(mapping(current).get("content"))
     for i, block in enumerate(blocks):
         if block.get("type") == "heading" and adf.to_markdown(_doc([block])) == f"## {ORIGINAL}":
             return blocks[i:]
     report = adf.to_markdown(_doc(blocks))
     if not report:
         return []
-    return adf.from_markdown(f"## {ORIGINAL}\n\n{NOTE}")["content"] + [
-        {"type": "codeBlock", "content": [{"type": "text", "text": report}]}
+    return [
+        *listed(adf.from_markdown(f"## {ORIGINAL}\n\n{NOTE}").get("content")),
+        {"type": "codeBlock", "content": [{"type": "text", "text": report}]},
     ]
 
 
-def _doc(blocks: list[dict]) -> dict:
+def _doc(blocks: Sequence[object]) -> dict[str, object]:
     return {"type": "doc", "version": 1, "content": blocks}

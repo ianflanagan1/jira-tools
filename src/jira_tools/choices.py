@@ -1,8 +1,8 @@
 """Naming a priority, issue type, component or version on the command line, matched ignoring case
 against those the space has and named as Jira names them; and a date, as YYYY-MM-DD."""
 
-import datetime
 import re
+from datetime import date as calendar_date
 
 from cli_kit.outcome import Precondition
 
@@ -43,7 +43,7 @@ def date(given: str, name: str) -> str:
     given = given.strip()
     try:
         if DATE.match(given):
-            datetime.date.fromisoformat(given)
+            _ = calendar_date.fromisoformat(given)
             return given
     except ValueError:
         pass

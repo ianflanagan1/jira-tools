@@ -7,22 +7,27 @@ the item above it. Anything else is kept as text.
 """
 
 import re
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+
+from jira_tools.json_values import mapping, mappings, number
+from jira_tools.json_values import text as string
 
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 FENCE = re.compile(r"^(`{3,})\s*([^`\s]*)\s*$")
 BULLET = re.compile(r"^[-*+]\s+(.*)$")
 NUMBERED = re.compile(r"^\d+[.)]\s+(.*)$")
 INLINE = re.compile(r"`([^`]+)`|\*\*(.+?)\*\*|\[([^\]]+)\]\(([^)\s]+)\)")
+_DEEPEST_HEADING = 6
 
 
-def from_markdown(markdown: str) -> dict:
+def from_markdown(markdown: str) -> dict[str, object]:
     """The ADF document for markdown."""
     return {"type": "doc", "version": 1, "content": _blocks(markdown.splitlines())}
 
 
-def _blocks(lines: list[str]) -> list[dict]:
-    blocks: list[dict] = []
+def _blocks(lines: list[str]) -> list[dict[str, object]]:
+    blocks: list[dict[str, object]] = []
     paragraph: list[str] = []
     i = 0
 
@@ -65,7 +70,9 @@ def _blocks(lines: list[str]) -> list[dict]:
     return blocks
 
 
-def _list_items(lines: list[str], i: int, kind: re.Pattern[str]) -> tuple[list[dict], int]:
+def _list_items(
+    lines: list[str], i: int, kind: re.Pattern[str]
+) -> tuple[list[dict[str, object]], int]:
     """The items of the list starting at line i whose markers match kind, and the line after it.
     An indented line that isn't an item continues the one above."""
     texts: list[str] = []
@@ -78,7 +85,7 @@ def _list_items(lines: list[str], i: int, kind: re.Pattern[str]) -> tuple[list[d
         else:
             break
         i += 1
-    items = [
+    items: list[dict[str, object]] = [
         {"type": "listItem", "content": [{"type": "paragraph", "content": _inline(text)}]}
         for text in texts
     ]
@@ -90,8 +97,8 @@ def _closes(line: str, opening: str) -> bool:
     return len(line) >= len(opening) and set(line) == {"`"}
 
 
-def _code_block(language: str, body: str) -> dict:
-    block: dict = {"type": "codeBlock"}
+def _code_block(language: str, body: str) -> dict[str, object]:
+    block: dict[str, object] = {"type": "codeBlock"}
     if language:
         block["attrs"] = {"language": language}
     if body:
@@ -99,9 +106,9 @@ def _code_block(language: str, body: str) -> dict:
     return block
 
 
-def _inline(text: str) -> list[dict]:
+def _inline(text: str) -> list[dict[str, object]]:
     """Text nodes for text, marked where it has inline code, bold or a link."""
-    nodes: list[dict] = []
+    nodes: list[dict[str, object]] = []
     position = 0
     for match in INLINE.finditer(text):
         if match.start() > position:
@@ -119,14 +126,14 @@ def _inline(text: str) -> list[dict]:
     return nodes
 
 
-def _text(value: str, *marks: dict) -> dict:
-    node: dict = {"type": "text", "text": value}
+def _text(value: str, *marks: dict[str, object]) -> dict[str, object]:
+    node: dict[str, object] = {"type": "text", "text": value}
     if marks:
         node["marks"] = list(marks)
     return node
 
 
-def to_markdown(doc: dict, heading_offset: int = 0) -> str:
+def to_markdown(doc: Mapping[str, object], heading_offset: int = 0) -> str:
     """Markdown for an ADF document, such as an issue's description or a comment.
 
     It covers what Jira's editor makes: what from_markdown writes, and nested and task lists,
@@ -134,36 +141,39 @@ def to_markdown(doc: dict, heading_offset: int = 0) -> str:
     An embedded file is named, as [attachment: <name>]. A node it doesn't know keeps its text.
     heading_offset moves every heading down that many levels, to sit under a section.
     """
-    return _md_blocks(doc.get("content", []), heading_offset, "\n\n")
+    return _md_blocks(mappings(doc.get("content", [])), heading_offset, "\n\n")
 
 
-def _md_blocks(nodes: list[dict], offset: int, between: str) -> str:
+def _md_blocks(nodes: list[dict[str, object]], offset: int, between: str) -> str:
     return between.join(text for node in nodes if (text := _md_block(node, offset)))
 
 
-def _md_block(node: dict, offset: int) -> str:
-    content = node.get("content", [])
-    attrs = node.get("attrs", {})
+def _md_block(node: Mapping[str, object], offset: int) -> str:
+    content = mappings(node.get("content", []))
+    attrs = mapping(node.get("attrs", {}))
     match node.get("type"):
         case "paragraph":
             return _md_inline(content)
         case "heading":
-            return "#" * min(6, attrs.get("level", 1) + offset) + " " + _md_inline(content)
+            level = min(_DEEPEST_HEADING, _whole(attrs.get("level", 1)) + offset)
+            return "#" * level + " " + _md_inline(content)
         case "bulletList":
-            return _md_list(content, lambda n: "- ", offset)
+            return _md_list(content, lambda _: "- ", offset)
         case "orderedList":
-            start = attrs.get("order", 1)
+            start = _whole(attrs.get("order", 1))
             return _md_list(content, lambda n: f"{start + n}. ", offset)
         case "taskList" | "decisionList":
-            return _md_list(content, lambda n: "- ", offset)
+            return _md_list(content, lambda _: "- ", offset)
         case "codeBlock":
-            body = "".join(child.get("text", "") for child in content)
-            fence = "`" * max([3, *(len(run) + 1 for run in re.findall("`+", body))])
-            return f"{fence}{attrs.get('language', '')}\n{body}\n{fence}"
+            body = "".join(string(child.get("text", "")) for child in content)
+            fence = "`" * max(
+                [3, *(run.end() - run.start() + 1 for run in re.finditer("`+", body))]
+            )
+            return f"{fence}{string(attrs.get('language', ''))}\n{body}\n{fence}"
         case "blockquote":
             return _quoted(_md_blocks(content, offset, "\n\n"))
         case "panel":
-            label = f"**{attrs.get('panelType', 'info').capitalize()}:** "
+            label = f"**{string(attrs.get('panelType', 'info')).capitalize()}:** "
             return _quoted(label + _md_blocks(content, offset, "\n\n"))
         case "rule":
             return "---"
@@ -171,40 +181,43 @@ def _md_block(node: dict, offset: int) -> str:
             return _md_table(content, offset)
         case "expand" | "nestedExpand":
             body = _md_blocks(content, offset, "\n\n")
-            return "\n\n".join(part for part in (f"**{attrs.get('title', '')}**", body) if part)
+            title = f"**{string(attrs.get('title', ''))}**"
+            return "\n\n".join(part for part in (title, body) if part)
         case "mediaSingle" | "mediaGroup":
             return " ".join(_md_inline_node(child) for child in content)
         case "blockCard" | "embedCard":
-            return f"<{attrs.get('url', '')}>"
+            return f"<{string(attrs.get('url', ''))}>"
         case _ if any(child.get("type") != "text" and "content" in child for child in content):
             return _md_blocks(content, offset, "\n\n")
         case _:
             return _md_inline(content)
 
 
-def _md_list(items: list[dict], marker, offset: int) -> str:
+def _md_list(items: list[dict[str, object]], marker: Callable[[int], str], offset: int) -> str:
     """Each item on its own line after its marker, a following line indented to sit under it."""
     lines: list[str] = []
     for n, item in enumerate(items):
         prefix = marker(n)
         if item.get("type") in ("taskItem", "decisionItem"):
-            done = item.get("attrs", {}).get("state") in ("DONE", "DECIDED")
+            done = mapping(item.get("attrs", {})).get("state") in ("DONE", "DECIDED")
             prefix += "[x] " if done else "[ ] "
-            body = _md_inline(item.get("content", []))
+            body = _md_inline(mappings(item.get("content", [])))
         else:
-            body = _md_blocks(item.get("content", []), offset, "\n")
+            body = _md_blocks(mappings(item.get("content", [])), offset, "\n")
         first, *rest = body.split("\n")
         lines.append(prefix + first)
         lines += [" " * len(marker(n)) + line if line else "" for line in rest]
     return "\n".join(lines)
 
 
-def _md_table(rows: list[dict], offset: int) -> str:
+def _md_table(rows: list[dict[str, object]], offset: int) -> str:
     """A Markdown table, its first row the header."""
     cells = [
         [
-            _md_blocks(cell.get("content", []), offset, " ").replace("\n", " ").replace("|", "\\|")
-            for cell in row.get("content", [])
+            _md_blocks(mappings(cell.get("content", [])), offset, " ")
+            .replace("\n", " ")
+            .replace("|", "\\|")
+            for cell in mappings(row.get("content", []))
         ]
         for row in rows
     ]
@@ -220,36 +233,36 @@ def _quoted(text: str) -> str:
     return "\n".join(f"> {line}" if line else ">" for line in text.split("\n"))
 
 
-def _md_inline(nodes: list[dict]) -> str:
+def _md_inline(nodes: list[dict[str, object]]) -> str:
     return "".join(_md_inline_node(node) for node in nodes)
 
 
-def _md_inline_node(node: dict) -> str:
-    attrs = node.get("attrs", {})
+def _md_inline_node(node: Mapping[str, object]) -> str:
+    attrs = mapping(node.get("attrs", {}))
     match node.get("type"):
         case "text":
-            return _marked(node.get("text", ""), node.get("marks", []))
+            return _marked(string(node.get("text", "")), mappings(node.get("marks", [])))
         case "hardBreak":
             return "\n"
         case "mention":
-            name = attrs.get("text", "")
+            name = string(attrs.get("text", ""))
             return name if name.startswith("@") else f"@{name}"
         case "emoji":
-            return attrs.get("text") or attrs.get("shortName", "")
+            return string(attrs.get("text")) or string(attrs.get("shortName", ""))
         case "inlineCard":
-            return f"<{attrs.get('url', '')}>"
+            return f"<{string(attrs.get('url', ''))}>"
         case "status":
-            return f"[{attrs.get('text', '')}]"
+            return f"[{string(attrs.get('text', ''))}]"
         case "date":
-            moment = datetime.fromtimestamp(int(attrs.get("timestamp", 0)) / 1000, UTC)
+            moment = datetime.fromtimestamp(_timestamp(attrs.get("timestamp", 0)) / 1000, UTC)
             return moment.date().isoformat()
         case "media" | "mediaInline":
-            return f"[attachment: {attrs.get('alt') or attrs.get('id') or 'file'}]"
+            return f"[attachment: {string(attrs.get('alt')) or string(attrs.get('id')) or 'file'}]"
         case _:
-            return _md_inline(node.get("content", [])) or attrs.get("text", "")
+            return _md_inline(mappings(node.get("content", []))) or string(attrs.get("text", ""))
 
 
-def _marked(text: str, marks: list[dict]) -> str:
+def _marked(text: str, marks: list[dict[str, object]]) -> str:
     """text with its marks: code innermost, then bold, italic and strike, a link outermost."""
     kinds = {mark.get("type"): mark for mark in marks}
     if "code" in kinds:
@@ -261,5 +274,18 @@ def _marked(text: str, marks: list[dict]) -> str:
     if "strike" in kinds:
         text = f"~~{text}~~"
     if link := kinds.get("link"):
-        text = f"[{text}]({link.get('attrs', {}).get('href', '')})"
+        text = f"[{text}]({string(mapping(link.get('attrs', {})).get('href', ''))})"
     return text
+
+
+def _whole(value: object) -> int:
+    """A whole number ADF gives, such as a heading's level, or 0 when it isn't a number."""
+    found = number(value)
+    return 0 if found is None else int(found)
+
+
+def _timestamp(value: object) -> int:
+    """A date's time, in milliseconds since 1970, which ADF gives as a string."""
+    if isinstance(value, str):
+        return int(value)
+    return _whole(value)

@@ -11,16 +11,18 @@ stderr.
 """
 
 import sys
-import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
-from typing import assert_never
+from typing import assert_never, final
 
+import msgspec
 import repo_settings
 from cli_kit.outcome import Precondition
 from repo_settings import Invalid, Missing, Settings, Source, Unlocatable
 
+from jira_tools.json_values import as_mapping
 from jira_tools.stages import STAGES
 
 FILE = ".config/ianf-tracker.toml"
@@ -36,6 +38,7 @@ class Version(IntEnum):
     V1 = 1
 
 
+@final
 @dataclass(frozen=True)
 class Config:
     site: str
@@ -95,7 +98,7 @@ def _in_repository(folder: Path) -> Settings[Version]:
             raise Precondition(
                 read.message,
                 f"Run it in the repository the issue is about: its {FILE} says where its"
-                " issues go.",
+                + " issues go.",
             )
         case Missing():
             raise Precondition(
@@ -108,17 +111,18 @@ def _in_repository(folder: Path) -> Settings[Version]:
             assert_never(read)
 
 
-def _front_matter_table(path: Path) -> dict:
+def _front_matter_table(path: Path) -> dict[str, object]:
     """The [tracker] table of a Markdown file's front matter."""
     try:
         text = path.read_text()
     except FileNotFoundError:
         raise Precondition(f"No {path}.") from None
     try:
-        tracker = tomllib.loads(front_matter(text, path)).get("tracker")
-    except tomllib.TOMLDecodeError as error:
+        table = msgspec.toml.decode(front_matter(text, path), type=dict[str, object])
+    except msgspec.DecodeError as error:
         raise Precondition(f"{path} isn't valid TOML.", str(error)) from None
-    if not isinstance(tracker, dict):
+    tracker = as_mapping(table.get("tracker"))
+    if tracker is None:
         raise Precondition(f"No [tracker] table in {path}.", EXAMPLE)
     return tracker
 
@@ -135,30 +139,35 @@ def front_matter(text: str, path: Path) -> str:
     return "\n".join(lines[1:end])
 
 
-def _settings(tracker: dict, where: str) -> Config:
+def _settings(tracker: Mapping[str, object], where: str) -> Config:
     if unknown := tracker.keys() - set(SETTINGS):
         raise Precondition(f"Unknown setting {', '.join(sorted(unknown))} in {where}.", EXAMPLE)
     for name in ("site", "space"):
         if name not in tracker:
             raise Precondition(f"No {name} set in {where}.", EXAMPLE)
-    for name in ("kind", "site", "space", "issue_type"):
-        if not isinstance(tracker.get(name, ""), str):
-            raise Precondition(f"{name} must be a string in {where}.")
-    if (kind := tracker.get("kind", "jira")) != "jira":
+    kind = _string(tracker, "kind", "jira", where)
+    site = _string(tracker, "site", "", where)
+    space = _string(tracker, "space", "", where)
+    issue_type = _string(tracker, "issue_type", Config.issue_type, where)
+    if kind != "jira":
         raise Precondition(f"jira-tools files only in Jira, and {where} names {kind}.")
-    labels = tracker.get("labels", list(Config.labels))
-    if not isinstance(labels, list) or not all(isinstance(label, str) for label in labels):
-        raise Precondition(f"labels must be a list of strings in {where}.")
+    try:
+        labels = msgspec.convert(tracker.get("labels", list(Config.labels)), type=list[str])
+    except msgspec.ValidationError:
+        raise Precondition(f"labels must be a list of strings in {where}.") from None
     if defaulted := [name for name in WITH_DEFAULTS if name not in tracker]:
         names = " and ".join(", ".join(defaulted).rsplit(", ", 1))
         print(f"Using the defaults for {names}: {where} doesn't set them.", file=sys.stderr)
-    return Config(
-        tracker["site"],
-        tracker["space"],
-        tracker.get("issue_type", Config.issue_type),
-        tuple(labels),
-        _stages(tracker.get("stages"), where),
-    )
+    return Config(site, space, issue_type, tuple(labels), _stages(tracker.get("stages"), where))
+
+
+def _string(tracker: Mapping[str, object], name: str, default: str, where: str) -> str:
+    """The setting called name, or default when it's left out. Raises Precondition when it isn't
+    a string."""
+    value = tracker.get(name, default)
+    if not isinstance(value, str):
+        raise Precondition(f"{name} must be a string in {where}.")
+    return value
 
 
 def _stages(table: object, where: str) -> dict[str, str]:
@@ -166,7 +175,8 @@ def _stages(table: object, where: str) -> dict[str, str]:
     being-worked-on is, in In Progress."""
     if table is None:
         return dict(Config("", "").stages)
-    if not isinstance(table, dict):
+    table = as_mapping(table)
+    if table is None:
         raise Precondition(f"stages must be a table in {where}.", EXAMPLE)
     if unknown := sorted(set(table) - set(STAGES)):
         raise Precondition(
