@@ -5,7 +5,7 @@ import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.stage import stage
 from jira_tools.config import Config
 
@@ -70,5 +70,5 @@ def test_an_issue_that_is_not_there_is_named(site):
 
 def test_the_command_line_takes_the_key_and_the_stage(site, capsys):
     site.add("WEB-12", labels=[])
-    assert main(["stage", "12", "needs-developer"]) == 0
+    assert jira(["stage", "12", "needs-developer"]) == 0
     assert capsys.readouterr().out.startswith("✅ Moved WEB-12 to needs-developer.\n")

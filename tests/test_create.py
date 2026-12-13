@@ -10,7 +10,7 @@ from cli_kit.credentials import Credential, Token
 from cli_kit.outcome import Done, Failure, NothingToDo, Precondition
 
 from jira_tools import adf, api, config, context
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.create import create
 from jira_tools.config import Config
 from jira_tools.session import TOKEN
@@ -159,7 +159,7 @@ def test_its_settings_are_the_repository_s_unless_a_tracker_file_is_given(fakes,
 
 def test_the_command_line_takes_a_tracker_file(fakes, monkeypatch, tmp_path):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    assert main(["create", "Scan skips symlinks", "--tracker", str(tmp_path / "shop.md")]) == 0
+    assert jira(["create", "Scan skips symlinks", "--tracker", str(tmp_path / "shop.md")]) == 0
     assert fakes.trackers == [tmp_path / "shop.md"]
 
 
@@ -167,7 +167,7 @@ def test_the_old_workspace_option_still_takes_it_and_says_it_is_deprecated(
     fakes, monkeypatch, tmp_path, capsys
 ):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    assert main(["create", "Scan skips symlinks", "--workspace", str(tmp_path / "shop.md")]) == 0
+    assert jira(["create", "Scan skips symlinks", "--workspace", str(tmp_path / "shop.md")]) == 0
     assert fakes.trackers == [tmp_path / "shop.md"]
     assert "option '--workspace' is deprecated" in capsys.readouterr().err
 
@@ -229,13 +229,13 @@ def test_a_dry_run_shows_what_it_would_send_and_reads_no_token_and_sends_nothing
 
 def test_the_command_line_takes_the_space(fakes, monkeypatch):
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
-    assert main(["create", "Scan skips symlinks", "--space", "OPS"]) == 0
+    assert jira(["create", "Scan skips symlinks", "--space", "OPS"]) == 0
     assert fakes.created()["project"] == {"key": "OPS"}
 
 
 def test_the_command_line_takes_the_summary_and_options(fakes, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("Body."))
-    status = main(
+    status = jira(
         ["create", "Scan skips symlinks", "--type", "Bug", "--label", "a", "--label", "b"]
     )
     assert status == 0
@@ -335,7 +335,7 @@ def test_the_command_line_takes_fields_field_files_and_an_estimate(on_site, monk
     (tmp_path / "ac.md").write_text("Done when it follows links.")
     argv = ["create", "Scan skips symlinks", "--field", "Story points=5", "--estimate", "3d"]
     argv += ["--field-file", f"Acceptance criteria={tmp_path / 'ac.md'}"]
-    assert main(argv) == 0
+    assert jira(argv) == 0
     fields = on_site.issues["WEB-1"]
     assert fields["customfield_10016"] == 5
     assert fields["timetracking"]["originalEstimate"] == "3d"
@@ -506,7 +506,7 @@ def test_the_command_line_takes_the_fields_and_links(filing, monkeypatch):
     argv += ["--component", "API", "--component", "Scanner", "--fix-version", "1.2"]
     argv += ["--affects-version", "1.1", "--link", "is blocked by", "WEB-3"]
     argv += ["--link", "relates to", "WEB-5"]
-    assert main(argv) == 0
+    assert jira(argv) == 0
     issue = filing.issues["WEB-1"]
     assert issue["priority"] == {"name": "Low"}
     assert issue["parent"] == {"key": "WEB-3"}
@@ -530,7 +530,7 @@ def test_a_link_that_fails_once_filed_stops_it_saying_what_was_done(filing, monk
 
     monkeypatch.setattr(filing, "link", link)
     argv = ["create", "Scan skips symlinks", "--link", "blocks", "WEB-3", "--link", "blocks", "5"]
-    assert main(argv) == 1
+    assert jira(argv) == 1
     assert capsys.readouterr().err.startswith(
         "🛑 Stopped.\nDone before it stopped:\n  Filed WEB-1.\n  Linked: WEB-1 blocks WEB-3.\n"
     )

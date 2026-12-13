@@ -7,7 +7,7 @@ import pytest
 from cli_kit.outcome import Done, Failure, NothingToDo, Precondition
 
 from jira_tools import api
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.attach import attach
 
 SITE = "https://me.atlassian.net"
@@ -122,7 +122,7 @@ def test_an_upload_that_fails_after_another_says_what_was_attached(
 
     monkeypatch.setattr(api, "_upload", upload)
     first, second = files("trace.txt"), files("huge.bin")
-    assert main(["attach", "WEB-12", first, second]) == 1
+    assert jira(["attach", "WEB-12", first, second]) == 1
     assert (
         "🛑 Stopped.\nDone before it stopped:\n  Attached trace.txt.\n" in capsys.readouterr().err
     )
@@ -131,7 +131,7 @@ def test_an_upload_that_fails_after_another_says_what_was_attached(
 
 def test_the_command_line_takes_the_key_and_the_files(site, files, capsys):
     site.add("WEB-12")
-    assert main(["attach", "12", files("a.txt"), files("b.txt")]) == 0
+    assert jira(["attach", "12", files("a.txt"), files("b.txt")]) == 0
     assert "✅ Attached 2 files to WEB-12.\n" in capsys.readouterr().out
 
 
@@ -220,6 +220,6 @@ def test_wrong_images_are_refused_before_anything_is_uploaded(site, session, opt
 
 def test_the_command_line_takes_the_session_and_images(site, session, capsys):
     site.add("WEB-12")
-    assert main(["attach", "WEB-12", "--session", session, "--image", "1"]) == 0
+    assert jira(["attach", "WEB-12", "--session", session, "--image", "1"]) == 0
     assert "✅ Attached 1 file to WEB-12.\n" in capsys.readouterr().out
     assert [a["filename"] for a in site.issues["WEB-12"]["attachment"]] == ["pasted-image-1.png"]

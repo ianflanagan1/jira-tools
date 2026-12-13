@@ -10,7 +10,7 @@ import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.log import log
 
 SITE = "https://me.atlassian.net"
@@ -192,7 +192,7 @@ def test_the_command_line_takes_the_key_duration_and_options(site, monkeypatch, 
     site.add("WEB-12")
     monkeypatch.setattr("sys.stdin", io.StringIO("Fix"))
     argv = ["log", "12", "45m", "--started", "2026-10-14 09:00", "--remaining", "1h"]
-    assert main(argv) == 0
+    assert jira(argv) == 0
     assert capsys.readouterr().out.startswith("✅ Logged 45m on WEB-12.\n")
     [logged] = site.worklogs["WEB-12"]
     assert logged["started"] == "2026-10-14T09:00:00.000+0100"

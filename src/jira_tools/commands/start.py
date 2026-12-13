@@ -1,5 +1,16 @@
-"""jira start <key>
+"""jira start <key>"""
 
+import argparse
+import re
+from pathlib import Path
+from typing import final
+
+from cli_kit import cli, outcome
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import config, git, keys, session, stages
+
+_DESCRIPTION = """\
 Starts work on the issue, in the git repository in the current folder:
 
 1. Assigns it to you.
@@ -18,27 +29,31 @@ running it again after a failure is safe.
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
 
-import re
-from pathlib import Path
-
-from cli_kit import cli, outcome
-from cli_kit.outcome import Done, NothingToDo, Precondition
-
-from jira_tools import config, git, keys, session, stages
-
 # A new branch's name is the key and at most this many characters of the summary.
 SLUG_LENGTH = 40
 WORKING = "being-worked-on"
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """start's one argument, the key, which argparse always gives as it's required."""
+
+    key: str
+
+    def __init__(self, *, key: str, **parsed: object) -> None:
+        super().__init__(**parsed)
+        self.key = key
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "start",
-        help="assign an issue to you, move it in progress and switch to its branch",
-        description=__doc__.split("\n\n", 1)[1],
+        "assign an issue to you, move it in progress and switch to its branch",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: start(args.key),
     )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    parser.set_defaults(run=lambda args: start(args.key))
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
 
 
 def start(key: str, directory: Path | None = None) -> Done | NothingToDo:

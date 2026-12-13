@@ -1,5 +1,14 @@
-"""jira view <key>
+"""jira view <key>"""
 
+import argparse
+from typing import final
+
+from cli_kit import cli
+from cli_kit.outcome import NothingToDo
+
+from jira_tools import adf, config, keys, session
+
+_DESCRIPTION = """\
 Prints the issue as Markdown: its summary, type, status, resolution, people, labels, dates and
 time; its description and any other rich-text fields, such as acceptance criteria; any other
 custom field that's set, such as story points; its parent, subtasks and linked issues; its web
@@ -9,25 +18,32 @@ to work on the issue, so it's also what to give Claude to work on it.
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
 
-from cli_kit import cli
-from cli_kit.outcome import NothingToDo
-
-from jira_tools import adf, config, keys, session
-
 # The kinds of custom field shown under Other fields, as their schemas name them: those whose
 # values read as a word or two. The rest, such as an issue's rank, are Jira's own workings.
 SIMPLE = {"string", "number", "date", "datetime", "option", "user", "version", "component"}
 SPRINT = "com.pyxis.greenhopper.jira:gh-sprint"
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """view's one argument, the key, which argparse always gives as it's required."""
+
+    key: str
+
+    def __init__(self, *, key: str, **parsed: object) -> None:
+        super().__init__(**parsed)
+        self.key = key
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "view",
-        help="show an issue as Markdown, with its comments",
-        description=__doc__.split("\n\n", 1)[1],
+        "show an issue as Markdown, with its comments",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: view(args.key),
     )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    parser.set_defaults(run=lambda args: view(args.key))
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
 
 
 def view(key: str) -> NothingToDo:

@@ -1,5 +1,17 @@
-"""jira attach <key> [<file>...] [--session <id> [--image <n>]...]
+"""jira attach <key> [<file>...] [--session <id> [--image <n>]...]"""
 
+import argparse
+import re
+from pathlib import Path
+from typing import final
+
+from cli_kit import cli, outcome
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import config, keys, pasted
+from jira_tools import session as connection
+
+_DESCRIPTION = """\
 Uploads each file to the issue, and with --session, the images pasted into that Claude Code
 session: all of them, or those --image names by their number, counting from 1 in the order they
 were pasted. Claude Code keeps a pasted image only in the session's transcript, so this is how
@@ -12,26 +24,36 @@ uploaded.
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
 
-import re
-from pathlib import Path
 
-from cli_kit import cli, outcome
-from cli_kit.outcome import Done, NothingToDo, Precondition
+@final
+class _Arguments(argparse.Namespace):
+    """attach's arguments: the key, files and images, which argparse always gives, and the
+    session."""
 
-from jira_tools import config, keys, pasted
-from jira_tools import session as connection
+    key: str
+    files: list[str]
+    images: list[int]
+    session: str | None = None
+
+    def __init__(self, *, key: str, files: list[str], images: list[int], **parsed: object) -> None:
+        super().__init__(**parsed)
+        self.key = key
+        self.files = files
+        self.images = images
 
 
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "attach",
-        help="upload files to an issue",
-        description=__doc__.split("\n\n", 1)[1],
+        "upload files to an issue",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: attach(args.key, args.files, session=args.session, images=args.images),
     )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    parser.add_argument("files", nargs="*", metavar="file", help="a file to attach")
-    parser.add_argument("--session", metavar="id", help="a Claude Code session's id")
-    parser.add_argument(
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
+    _ = parser.add_argument("files", nargs="*", metavar="file", help="a file to attach")
+    _ = parser.add_argument("--session", metavar="id", help="a Claude Code session's id")
+    _ = parser.add_argument(
         "--image",
         type=int,
         action="append",
@@ -39,9 +61,6 @@ def register(subparsers: cli.Subparsers) -> None:
         dest="images",
         metavar="n",
         help="a pasted image's number; repeatable",
-    )
-    parser.set_defaults(
-        run=lambda args: attach(args.key, args.files, session=args.session, images=args.images)
     )
 
 

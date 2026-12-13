@@ -4,7 +4,7 @@ site."""
 import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.weblink import weblink
 
 SITE = "https://me.atlassian.net"
@@ -78,6 +78,6 @@ def test_the_issue_can_be_named_by_its_key_number_or_url(issue, key):
 
 
 def test_the_command_line_takes_the_key_url_and_title(issue, capsys):
-    assert main(["weblink", "WEB-12", PULL, "Follow symlinks"]) == 0
+    assert jira(["weblink", "WEB-12", PULL, "Follow symlinks"]) == 0
     assert capsys.readouterr().out == f"✅ Linked WEB-12 to {PULL}.\n{SITE}/browse/WEB-12\n"
     assert links(issue) == [(PULL, "Follow symlinks")]

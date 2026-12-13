@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.start import branch_name, start
 
 SITE = "https://me.atlassian.net"
@@ -179,7 +179,7 @@ def test_a_branch_git_cannot_switch_to_stops_it_saying_what_was_done(site, repo,
     git(repo, "switch", "--quiet", "main")
     (repo / "file").write_text("uncommitted")
     site.add("WEB-12")
-    assert main(["start", "WEB-12"]) == 1
+    assert jira(["start", "WEB-12"]) == 1
     err = capsys.readouterr().err
     assert err.startswith("🛑 Stopped.\nDone before it stopped:\n  Assigned WEB-12 to you.\n")
     assert site.issues["WEB-12"]["status"]["name"] == "In Progress"

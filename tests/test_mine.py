@@ -2,7 +2,7 @@
 
 from cli_kit.outcome import NothingToDo
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.mine import mine
 
 
@@ -55,5 +55,5 @@ def test_one_issue_is_one_issue(site):
 
 
 def test_the_command_line_takes_the_space(site, capsys):
-    assert main(["mine", "--space", "OPS"]) == 0
+    assert jira(["mine", "--space", "OPS"]) == 0
     assert capsys.readouterr().out == "➖ No open issues assigned to you in OPS.\n"

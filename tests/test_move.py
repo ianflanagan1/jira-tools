@@ -7,7 +7,7 @@ import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.move import move
 
 SITE = "https://me.atlassian.net"
@@ -119,7 +119,7 @@ def test_a_number_alone_is_an_issue_in_the_set_space(site):
 
 def test_the_command_line_takes_the_key_and_status(site, capsys):
     site.add("WEB-12", status="In Progress")
-    assert main(["move", "WEB-12", "In Review"]) == 0
+    assert jira(["move", "WEB-12", "In Review"]) == 0
     assert capsys.readouterr().out == f"✅ Moved WEB-12 to In Review.\n{SITE}/browse/WEB-12\n"
 
 
@@ -185,7 +185,7 @@ def test_the_command_line_takes_fields(to_done, tmp_path):
     to_done.screens["Done"]["customfield_10050"] = ROOT_CAUSE
     (tmp_path / "cause.txt").write_text("Config")
     argv = ["move", "WEB-12", "Done", "--resolution", "Done", "--field", "Root cause=Code"]
-    assert main(argv) == 0
+    assert jira(argv) == 0
     assert to_done.issues["WEB-12"]["customfield_10050"] == {"id": "2"}
 
 
@@ -291,7 +291,7 @@ def test_a_required_comment_is_asked_for_on_stdin(to_done):
 def test_the_command_line_takes_the_resolution_and_a_comment_on_stdin(to_done, monkeypatch, capsys):
     to_done.screens["Done"]["comment"] = to_done.comment_field
     monkeypatch.setattr("sys.stdin", io.StringIO("Shipped."))
-    assert main(["move", "12", "done", "--resolution", "duplicate"]) == 0
+    assert jira(["move", "12", "done", "--resolution", "duplicate"]) == 0
     assert capsys.readouterr().out.startswith("✅ Moved WEB-12 to Done, with the comment.\n")
     assert to_done.issues["WEB-12"]["resolution"] == {"name": "Duplicate"}
     assert len(to_done.comments["WEB-12"]) == 1

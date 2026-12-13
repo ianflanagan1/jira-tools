@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from cli_kit.outcome import NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.tracker import tracker
 
 TRACKER = (
@@ -64,21 +64,21 @@ def test_without_settings_it_says_why(repo):
 def test_the_command_line_runs_it(repo, monkeypatch, capsys):
     settings(repo)
     monkeypatch.chdir(repo)
-    assert main(["tracker"]) == 0
+    assert jira(["tracker"]) == 0
     assert capsys.readouterr().out.endswith("➖ Issues go to WEB at https://me.atlassian.net.\n")
 
 
 def test_the_command_line_reads_a_given_file(tmp_path, capsys):
     path = tmp_path / "shop.md"
     path.write_text(f"+++\n[tracker]\n{TRACKER.replace('[stages]', '[tracker.stages]')}+++\n")
-    assert main(["tracker", "--tracker", str(path)]) == 0
+    assert jira(["tracker", "--tracker", str(path)]) == 0
     assert capsys.readouterr().out.startswith(f"Settings: {path}\n")
 
 
 def test_the_old_name_and_option_still_run_it_and_say_they_are_deprecated(tmp_path, capsys):
     path = tmp_path / "shop.md"
     path.write_text(f"+++\n[tracker]\n{TRACKER.replace('[stages]', '[tracker.stages]')}+++\n")
-    assert main(["workspace", "--workspace", str(path)]) == 0
+    assert jira(["workspace", "--workspace", str(path)]) == 0
     captured = capsys.readouterr()
     assert captured.out.startswith(f"Settings: {path}\n")
     assert "command 'workspace' is deprecated" in captured.err
@@ -86,7 +86,7 @@ def test_the_old_name_and_option_still_run_it_and_say_they_are_deprecated(tmp_pa
 
 
 def test_the_old_name_is_left_out_of_the_command_list(capsys):
-    assert main(["help"]) == 0
+    assert jira(["help"]) == 0
     out = capsys.readouterr().out
     assert "  tracker" in out
     assert "workspace" not in out

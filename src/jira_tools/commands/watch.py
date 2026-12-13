@@ -1,18 +1,21 @@
-"""jira watch <key> [<who>]
+"""jira watch <key> [<who>]"""
 
+import argparse
+from dataclasses import dataclass
+from typing import final
+
+from cli_kit import cli
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import api, config, keys, people, session
+
+_DESCRIPTION = """\
 Adds who to the issue's watchers, whom Jira tells of its changes: me, the default, or someone
 else, by their name or email, matched as jira assign matches them. Someone already watching it is
 left alone.
 
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
-
-from dataclasses import dataclass
-
-from cli_kit import cli
-from cli_kit.outcome import Done, NothingToDo, Precondition
-
-from jira_tools import api, config, keys, people, session
 
 
 @dataclass(frozen=True)
@@ -31,15 +34,30 @@ class Watching:
         return "You're" if self.you else f"{self.person.name} is"
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """watch's arguments: the key, which argparse always gives as it's required, and who."""
+
+    key: str
+    who: str = "me"
+
+    def __init__(self, *, key: str, **parsed: object) -> None:
+        super().__init__(**parsed)
+        self.key = key
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "watch",
-        help="add you, or someone else, to an issue's watchers",
-        description=__doc__.split("\n\n", 1)[1],
+        "add you, or someone else, to an issue's watchers",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: watch(args.key, args.who),
     )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    parser.add_argument("who", nargs="?", default="me", help="me (the default), or a name or email")
-    parser.set_defaults(run=lambda args: watch(args.key, args.who))
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
+    _ = parser.add_argument(
+        "who", nargs="?", default="me", help="me (the default), or a name or email"
+    )
 
 
 def watch(key: str, who: str = "me") -> Done | NothingToDo:

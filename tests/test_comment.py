@@ -8,7 +8,7 @@ import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.comment import comment, delete, edit
 
 SITE = "https://me.atlassian.net"
@@ -83,7 +83,7 @@ def test_a_dry_run_shows_the_comment_and_reads_no_token_and_sends_nothing(site, 
 def test_the_command_line_takes_the_key_and_reads_stdin(site, monkeypatch, capsys):
     site.add("WEB-12")
     monkeypatch.setattr("sys.stdin", io.StringIO("Hi"))
-    assert main(["comment", "12"]) == 0
+    assert jira(["comment", "12"]) == 0
     assert capsys.readouterr().out.startswith("✅ Commented on WEB-12.\n")
 
 
@@ -183,7 +183,7 @@ def test_the_command_line_edits_a_comment_with_stdin(site, monkeypatch, capsys):
     site.add("WEB-12")
     site.comment("WEB-12", adf.from_markdown("Draft."))
     monkeypatch.setattr("sys.stdin", io.StringIO("Final."))
-    assert main(["comment", "12", "--edit", "10000"]) == 0
+    assert jira(["comment", "12", "--edit", "10000"]) == 0
     assert capsys.readouterr().out.startswith("✅ Edited comment 10000 on WEB-12.\n")
 
 
@@ -191,7 +191,7 @@ def test_the_command_line_deletes_a_comment(site, monkeypatch, capsys):
     site.add("WEB-12")
     site.comment("WEB-12", adf.from_markdown("Oops."))
     monkeypatch.setattr("sys.stdin", Unread())
-    assert main(["comment", "12", "--delete", "10000"]) == 0
+    assert jira(["comment", "12", "--delete", "10000"]) == 0
     assert capsys.readouterr().out.startswith("✅ Deleted comment 10000 from WEB-12.\n")
 
 
@@ -200,6 +200,6 @@ def test_the_command_line_deletes_a_comment(site, monkeypatch, capsys):
 )
 def test_the_command_line_refuses_options_that_do_not_go_together(site, options):
     with pytest.raises(SystemExit) as raised:
-        main(["comment", "12", *options])
+        jira(["comment", "12", *options])
     assert raised.value.code == 2
     assert site.writes == []

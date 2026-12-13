@@ -4,7 +4,7 @@ Jira site."""
 import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.link import link
 
 SITE = "https://me.atlassian.net"
@@ -98,7 +98,7 @@ def test_either_issue_can_be_named_by_its_number_or_url(issues):
 
 
 def test_the_command_line_takes_the_key_relation_and_other_key(issues, capsys):
-    assert main(["link", "WEB-12", "is blocked by", "WEB-9"]) == 0
+    assert jira(["link", "WEB-12", "is blocked by", "WEB-9"]) == 0
     assert capsys.readouterr().out == (
         f"✅ Linked: WEB-12 is blocked by WEB-9.\n{SITE}/browse/WEB-12\n"
     )

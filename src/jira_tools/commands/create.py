@@ -1,10 +1,37 @@
 """jira create <summary> [--type <type>] [--label <label>]... [--space <key>]
-            [--priority <name>] [--parent <key>] [--assign <who>] [--reporter <who>]
-            [--due <YYYY-MM-DD>] [--component <name>]... [--fix-version <name>]...
-            [--affects-version <name>]... [--link <relation> <other>]...
-            [--field <name>=<value>]... [--field-file <name>=<path>]... [--estimate <duration>]
-            [--stage <stage>] [--tracker <file>] [--dry-run]
+[--priority <name>] [--parent <key>] [--assign <who>] [--reporter <who>]
+[--due <YYYY-MM-DD>] [--component <name>]... [--fix-version <name>]...
+[--affects-version <name>]... [--link <relation> <other>]...
+[--field <name>=<value>]... [--field-file <name>=<path>]... [--estimate <duration>]
+[--stage <stage>] [--tracker <file>] [--dry-run]
+"""
 
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import TextIO, final
+
+from cli_kit import cli, outcome
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import (
+    adf,
+    api,
+    checks,
+    choices,
+    config,
+    context,
+    fields,
+    keys,
+    people,
+    session,
+    stages,
+)
+from jira_tools.commands import link
+from jira_tools.commands.stage import READY, has_open_questions
+
+_DESCRIPTION = """\
 Files a Jira issue with summary, in the space, of the type and with the labels set in the
 repository's .config/ianf-tracker.toml, or with --tracker, in another file: another
 ianf-tracker.toml, or a product map, whose front matter has them. Its description is the
@@ -29,31 +56,6 @@ instead, and keeps its stage. --dry-run shows what
 would be sent, without the API token or Jira.
 """
 
-import argparse
-import json
-import sys
-from pathlib import Path
-from typing import TextIO
-
-from cli_kit import cli, outcome
-from cli_kit.outcome import Done, NothingToDo, Precondition
-
-from jira_tools import (
-    adf,
-    api,
-    checks,
-    choices,
-    config,
-    context,
-    fields,
-    keys,
-    people,
-    session,
-    stages,
-)
-from jira_tools.commands import link
-from jira_tools.commands.stage import READY, has_open_questions
-
 SECRET = "Take it out, or describe it without its value."
 
 # The option that sets each field by name, so that --field can't set it too.
@@ -69,80 +71,62 @@ OPTIONS = {
 }
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """create's arguments: the summary and the repeatable options, which argparse always gives,
+    and the rest."""
+
+    summary: str
+    labels: list[str]
+    components: list[str]
+    fix_versions: list[str]
+    affects_versions: list[str]
+    links: list[list[str]]
+    field_values: list[str]
+    field_files: list[str]
+    issue_type: str | None = None
+    space: str | None = None
+    priority: str | None = None
+    parent: str | None = None
+    assign: str | None = None
+    reporter: str | None = None
+    due: str | None = None
+    estimate: str | None = None
+    stage: str | None = None
+    tracker: Path | None = None
+    dry_run: bool = False
+
+    def __init__(
+        self,
+        *,
+        summary: str,
+        labels: list[str],
+        components: list[str],
+        fix_versions: list[str],
+        affects_versions: list[str],
+        links: list[list[str]],
+        field_values: list[str],
+        field_files: list[str],
+        **parsed: object,
+    ) -> None:
+        super().__init__(**parsed)
+        self.summary = summary
+        self.labels = labels
+        self.components = components
+        self.fix_versions = fix_versions
+        self.affects_versions = affects_versions
+        self.links = links
+        self.field_values = field_values
+        self.field_files = field_files
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "create",
-        help="file an issue, described by the Markdown on stdin",
-        description=__doc__.split("\n\n", 1)[1],
-    )
-    parser.add_argument("summary", help="the issue's one-line summary")
-    parser.add_argument("--type", dest="issue_type", help="the issue type, instead of the set one")
-    parser.add_argument(
-        "--label", action="append", default=[], dest="labels", help="a label to add; repeatable"
-    )
-    parser.add_argument("--space", help="the space's key, instead of the set one")
-    parser.add_argument("--priority", metavar="name", help="its priority, such as High")
-    parser.add_argument(
-        "--parent", metavar="key", help="its parent: an epic, or for a subtask its issue"
-    )
-    parser.add_argument("--assign", metavar="who", help="its assignee: me, or a name or email")
-    parser.add_argument("--reporter", metavar="who", help="its reporter: me, or a name or email")
-    parser.add_argument("--due", metavar="YYYY-MM-DD", help="its due date")
-    for option, dest, kind in (
-        ("--component", "components", "a component"),
-        ("--fix-version", "fix_versions", "a version it's fixed in"),
-        ("--affects-version", "affects_versions", "a version it affects"),
-    ):
-        parser.add_argument(
-            option,
-            action="append",
-            default=[],
-            dest=dest,
-            metavar="name",
-            help=f"{kind}; repeatable",
-        )
-    parser.add_argument(
-        "--link",
-        nargs=2,
-        action="append",
-        default=[],
-        dest="links",
-        metavar=("<relation>", "<other>"),
-        help='an issue to link it to, such as "is blocked by" WEB-9; repeatable',
-    )
-    parser.add_argument(
-        "--field",
-        action="append",
-        default=[],
-        dest="field_values",
-        metavar="<name>=<value>",
-        help="set a field by its name or id; repeatable",
-    )
-    parser.add_argument(
-        "--field-file",
-        action="append",
-        default=[],
-        dest="field_files",
-        metavar="<name>=<path>",
-        help="set a field to the contents of a file; repeatable",
-    )
-    parser.add_argument(
-        "--estimate", metavar="duration", help="the original estimate, such as 1d 4h"
-    )
-    parser.add_argument("--stage", metavar="stage", help="the stage to file it at, as jira stage")
-    parser.add_argument(
-        "--tracker",
-        metavar="file",
-        type=Path,
-        help="the ianf-tracker.toml or product map to take the settings from",
-    )
-    # Its name before the settings moved to .config/.
-    parser.add_argument(
-        "--workspace", dest="tracker", type=Path, help=argparse.SUPPRESS, deprecated=True
-    )
-    parser.add_argument("--dry-run", action="store_true", help="show what would be sent")
-    parser.set_defaults(
-        run=lambda args: create(
+        "file an issue, described by the Markdown on stdin",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: create(
             args.summary,
             issue_type=args.issue_type,
             labels=args.labels,
@@ -155,15 +139,87 @@ def register(subparsers: cli.Subparsers) -> None:
             components=args.components,
             fix_versions=args.fix_versions,
             affects_versions=args.affects_versions,
-            links=[tuple(pair) for pair in args.links],
+            links=[(relation, other) for relation, other in args.links],
             field_values=args.field_values,
             field_files=args.field_files,
             estimate=args.estimate,
             stage=args.stage,
             tracker=args.tracker,
             dry_run=args.dry_run,
-        )
+        ),
     )
+    _ = parser.add_argument("summary", help="the issue's one-line summary")
+    _ = parser.add_argument(
+        "--type", dest="issue_type", help="the issue type, instead of the set one"
+    )
+    _ = parser.add_argument(
+        "--label", action="append", default=[], dest="labels", help="a label to add; repeatable"
+    )
+    _ = parser.add_argument("--space", help="the space's key, instead of the set one")
+    _ = parser.add_argument("--priority", metavar="name", help="its priority, such as High")
+    _ = parser.add_argument(
+        "--parent", metavar="key", help="its parent: an epic, or for a subtask its issue"
+    )
+    _ = parser.add_argument("--assign", metavar="who", help="its assignee: me, or a name or email")
+    _ = parser.add_argument(
+        "--reporter", metavar="who", help="its reporter: me, or a name or email"
+    )
+    _ = parser.add_argument("--due", metavar="YYYY-MM-DD", help="its due date")
+    for option, dest, kind in (
+        ("--component", "components", "a component"),
+        ("--fix-version", "fix_versions", "a version it's fixed in"),
+        ("--affects-version", "affects_versions", "a version it affects"),
+    ):
+        _ = parser.add_argument(
+            option,
+            action="append",
+            default=[],
+            dest=dest,
+            metavar="name",
+            help=f"{kind}; repeatable",
+        )
+    _ = parser.add_argument(
+        "--link",
+        nargs=2,
+        action="append",
+        default=[],
+        dest="links",
+        metavar=("<relation>", "<other>"),
+        help='an issue to link it to, such as "is blocked by" WEB-9; repeatable',
+    )
+    _ = parser.add_argument(
+        "--field",
+        action="append",
+        default=[],
+        dest="field_values",
+        metavar="<name>=<value>",
+        help="set a field by its name or id; repeatable",
+    )
+    _ = parser.add_argument(
+        "--field-file",
+        action="append",
+        default=[],
+        dest="field_files",
+        metavar="<name>=<path>",
+        help="set a field to the contents of a file; repeatable",
+    )
+    _ = parser.add_argument(
+        "--estimate", metavar="duration", help="the original estimate, such as 1d 4h"
+    )
+    _ = parser.add_argument(
+        "--stage", metavar="stage", help="the stage to file it at, as jira stage"
+    )
+    _ = parser.add_argument(
+        "--tracker",
+        metavar="file",
+        type=Path,
+        help="the ianf-tracker.toml or product map to take the settings from",
+    )
+    # Its name before the settings moved to .config/.
+    _ = parser.add_argument(
+        "--workspace", dest="tracker", type=Path, help=argparse.SUPPRESS, deprecated=True
+    )
+    _ = parser.add_argument("--dry-run", action="store_true", help="show what would be sent")
 
 
 def create(

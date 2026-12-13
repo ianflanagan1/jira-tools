@@ -1,5 +1,16 @@
-"""jira comment <key> [--edit <id> | --delete <id>] [--dry-run]
+"""jira comment <key> [--edit <id> | --delete <id>] [--dry-run]"""
 
+import argparse
+import json
+import sys
+from typing import TextIO, final
+
+from cli_kit import cli
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import adf, api, config, keys, session
+
+_DESCRIPTION = """\
 Adds the Markdown on stdin to the issue as a comment from you. It isn't added again while the
 issue has a comment from you that reads the same, so running it again after a failure is safe.
 --dry-run shows what would be sent, without the API token or Jira.
@@ -12,29 +23,24 @@ comment's id.
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
 
-import json
-import sys
-from typing import TextIO
 
-from cli_kit import cli
-from cli_kit.outcome import Done, NothingToDo, Precondition
+@final
+class _Arguments(argparse.Namespace):
+    """comment's arguments: the key, which argparse always gives as it's required, and the
+    options."""
 
-from jira_tools import adf, api, config, keys, session
+    key: str
+    edit: str | None = None
+    delete: str | None = None
+    dry_run: bool = False
+
+    def __init__(self, *, key: str, **parsed: object) -> None:
+        super().__init__(**parsed)
+        self.key = key
 
 
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
-        "comment",
-        help="comment on an issue with the Markdown on stdin, or edit or delete your comment",
-        description=__doc__.split("\n\n", 1)[1],
-    )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    which = parser.add_mutually_exclusive_group()
-    which.add_argument("--edit", metavar="<id>", help="replace your comment with this id")
-    which.add_argument("--delete", metavar="<id>", help="delete your comment with this id")
-    parser.add_argument("--dry-run", action="store_true", help="show what would be sent")
-
-    def run(args) -> Done | NothingToDo:
+    def run(args: _Arguments) -> Done | NothingToDo:
         if args.delete is not None:
             if args.dry_run:
                 parser.error("argument --dry-run: not allowed with argument --delete")
@@ -43,7 +49,18 @@ def register(subparsers: cli.Subparsers) -> None:
             return edit(args.key, args.edit, dry_run=args.dry_run)
         return comment(args.key, dry_run=args.dry_run)
 
-    parser.set_defaults(run=run)
+    parser = subparsers.add_command(
+        "comment",
+        "comment on an issue with the Markdown on stdin, or edit or delete your comment",
+        _DESCRIPTION,
+        _Arguments,
+        run,
+    )
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
+    which = parser.add_mutually_exclusive_group()
+    _ = which.add_argument("--edit", metavar="<id>", help="replace your comment with this id")
+    _ = which.add_argument("--delete", metavar="<id>", help="delete your comment with this id")
+    _ = parser.add_argument("--dry-run", action="store_true", help="show what would be sent")
 
 
 def comment(key: str, *, dry_run: bool = False, stdin: TextIO | None = None) -> Done | NothingToDo:

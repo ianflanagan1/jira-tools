@@ -3,7 +3,7 @@
 import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.watch import watch
 
 SITE = "https://me.atlassian.net"
@@ -60,7 +60,7 @@ def test_an_issue_that_is_not_there_is_named(site):
 def test_the_command_line_takes_the_key_and_who(site, capsys):
     site.person("a-1", "Alice Smith", "alice@example.com")
     site.add("WEB-12")
-    assert main(["watch", "12", "alice@example.com"]) == 0
+    assert jira(["watch", "12", "alice@example.com"]) == 0
     assert capsys.readouterr().out.startswith("✅ Alice Smith is watching WEB-12.\n")
 
 

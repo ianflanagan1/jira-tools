@@ -8,7 +8,7 @@ import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
 from jira_tools import adf
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.edit import edit
 
 SITE = "https://me.atlassian.net"
@@ -169,7 +169,7 @@ def test_the_command_line_takes_the_key_labels_and_stdin(site, monkeypatch, caps
     site.add("WEB-12", labels=["needs-info"])
     monkeypatch.setattr("sys.stdin", io.StringIO("New."))
     argv = ["edit", "12", "--keep-original", "--label", "refined", "--unlabel", "needs-info"]
-    assert main([*argv, "--summary", "Better"]) == 0
+    assert jira([*argv, "--summary", "Better"]) == 0
     assert capsys.readouterr().out.startswith("✅ Edited WEB-12.\n")
     assert site.issues["WEB-12"]["labels"] == ["refined"]
     assert site.issues["WEB-12"]["summary"] == "Better"
@@ -264,7 +264,7 @@ def test_the_command_line_takes_fields_field_files_and_an_estimate(site, tmp_pat
     (tmp_path / "ac.md").write_text("Done when it follows links.")
     argv = ["edit", "WEB-12", "--field", "Story points=5", "--estimate", "3d"]
     argv += ["--field-file", f"Acceptance criteria={tmp_path / 'ac.md'}"]
-    assert main(argv) == 0
+    assert jira(argv) == 0
     fields = site.issues["WEB-12"]
     assert fields["customfield_10016"] == 5
     assert fields["timetracking"]["originalEstimate"] == "3d"
@@ -469,7 +469,7 @@ def test_the_command_line_takes_the_fields(site, monkeypatch, capsys):
     argv += ["--reporter", "me", "--due", "2026-10-31", "--component", "API"]
     argv += ["--uncomponent", "Scanner", "--fix-version", "1.2", "--affects-version", "1.1"]
     argv += ["--unfix-version", "1.0", "--unaffects-version", "1.0"]
-    assert main(argv) == 0
+    assert jira(argv) == 0
     assert capsys.readouterr().out.startswith("✅ Edited WEB-12.\n")
     issue = site.issues["WEB-12"]
     assert issue["priority"] == {"name": "Low"}

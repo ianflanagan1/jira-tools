@@ -4,7 +4,7 @@ site."""
 import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.unwatch import unwatch
 
 SITE = "https://me.atlassian.net"
@@ -63,7 +63,7 @@ def test_an_issue_that_is_not_there_is_named(site):
 def test_the_command_line_takes_the_key_and_who(site, capsys):
     site.add("WEB-12")
     site.watchers["WEB-12"] = ["me-1"]
-    assert main(["unwatch", "WEB-12", "me"]) == 0
+    assert jira(["unwatch", "WEB-12", "me"]) == 0
     assert capsys.readouterr().out.startswith("✅ You're no longer watching WEB-12.\n")
 
 

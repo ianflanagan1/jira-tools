@@ -1,5 +1,15 @@
-"""jira link <key> <relation> <other>
+"""jira link <key> <relation> <other>"""
 
+import argparse
+from dataclasses import dataclass
+from typing import final
+
+from cli_kit import cli
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import api, config, keys, session
+
+_DESCRIPTION = """\
 Links the issue to the other one by relation, as Jira reads links from the issue: such as
 "is blocked by", "blocks", "relates to", "duplicates" or "is cloned by". The relation is matched
 ignoring case against how each of the site's link types reads both ways. Issues already linked
@@ -8,13 +18,6 @@ so are left alone.
 <key> and <other> are each an issue's key, such as WEB-12, its number alone for one in the set
 space, or its URL.
 """
-
-from dataclasses import dataclass
-
-from cli_kit import cli
-from cli_kit.outcome import Done, NothingToDo, Precondition
-
-from jira_tools import api, config, keys, session
 
 
 @dataclass(frozen=True)
@@ -30,16 +33,32 @@ class Relation:
         return self.type.outward if self.outward else self.type.inward
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """link's arguments, which argparse always gives as they're required."""
+
+    key: str
+    relation: str
+    other: str
+
+    def __init__(self, *, key: str, relation: str, other: str, **parsed: object) -> None:
+        super().__init__(**parsed)
+        self.key = key
+        self.relation = relation
+        self.other = other
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "link",
-        help='link an issue to another, such as "is blocked by" it',
-        description=__doc__.split("\n\n", 1)[1],
+        'link an issue to another, such as "is blocked by" it',
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: link(args.key, args.relation, args.other),
     )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    parser.add_argument("relation", help='how it relates to the other, such as "is blocked by"')
-    parser.add_argument("other", help="the other issue's key")
-    parser.set_defaults(run=lambda args: link(args.key, args.relation, args.other))
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
+    _ = parser.add_argument("relation", help='how it relates to the other, such as "is blocked by"')
+    _ = parser.add_argument("other", help="the other issue's key")
 
 
 def link(key: str, relation: str, other: str) -> Done | NothingToDo:

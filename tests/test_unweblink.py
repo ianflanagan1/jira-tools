@@ -3,7 +3,7 @@
 import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.unweblink import unweblink
 
 SITE = "https://me.atlassian.net"
@@ -62,5 +62,5 @@ def test_the_issue_can_be_named_by_its_key_number_or_url(issue, key):
 
 def test_the_command_line_takes_the_key_and_url(issue, capsys):
     issue.web_link("WEB-12", PULL, "PR 42")
-    assert main(["unweblink", "WEB-12", PULL]) == 0
+    assert jira(["unweblink", "WEB-12", PULL]) == 0
     assert capsys.readouterr().out.startswith(f"✅ Removed WEB-12's link to {PULL}.\n")

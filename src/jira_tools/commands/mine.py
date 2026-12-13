@@ -1,26 +1,38 @@
-"""jira mine [--space <key>]
+"""jira mine [--space <key>]"""
 
-Lists the open issues assigned to you in the set space, or the one given, grouped by status:
-those in progress first, then those to do. Within each, the most recently updated come first.
-"""
+import argparse
+from typing import final
 
 from cli_kit import cli
 from cli_kit.outcome import NothingToDo
 
 from jira_tools import config, session
 
+_DESCRIPTION = """\
+Lists the open issues assigned to you in the set space, or the one given, grouped by status:
+those in progress first, then those to do. Within each, the most recently updated come first.
+"""
+
 # The status categories open issues are in, in the order they're listed.
 CATEGORIES = ["indeterminate", "new"]
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """mine's one option, the space."""
+
+    space: str | None = None
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "mine",
-        help="list the open issues assigned to you",
-        description=__doc__.split("\n\n", 1)[1],
+        "list the open issues assigned to you",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: mine(space=args.space),
     )
-    parser.add_argument("--space", help="the space's key, instead of the set one")
-    parser.set_defaults(run=lambda args: mine(space=args.space))
+    _ = parser.add_argument("--space", help="the space's key, instead of the set one")
 
 
 def mine(*, space: str | None = None) -> NothingToDo:

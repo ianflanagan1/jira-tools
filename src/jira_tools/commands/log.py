@@ -1,5 +1,17 @@
-"""jira log <key> <duration> [--started <when>] [--remaining <duration>] [--dry-run]
+"""jira log <key> <duration> [--started <when>] [--remaining <duration>] [--dry-run]"""
 
+import argparse
+import json
+import sys
+from datetime import datetime
+from typing import TextIO, final
+
+from cli_kit import cli
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import adf, config, durations, keys, session
+
+_DESCRIPTION = """\
 Logs time on the issue as you: duration, such as 1h 30m, 2d or 45m, in weeks, days, hours and
 minutes, started now unless --started gives when, as YYYY-MM-DD HH:MM in local time. The
 Markdown on stdin, if any, is the worklog's comment. --remaining sets the issue's remaining
@@ -11,43 +23,49 @@ sent, without the API token or Jira.
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
 
-import json
-import sys
-from datetime import datetime
-from typing import TextIO
-
-from cli_kit import cli
-from cli_kit.outcome import Done, NothingToDo, Precondition
-
-from jira_tools import adf, config, durations, keys, session
-
 STARTED = ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M")
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """log's arguments: the key and duration, which argparse always gives as they're required,
+    and the options."""
+
+    key: str
+    duration: str
+    started: str | None = None
+    remaining: str | None = None
+    dry_run: bool = False
+
+    def __init__(self, *, key: str, duration: str, **parsed: object) -> None:
+        super().__init__(**parsed)
+        self.key = key
+        self.duration = duration
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "log",
-        help="log time on an issue, with the Markdown on stdin as its comment",
-        description=__doc__.split("\n\n", 1)[1],
-    )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    parser.add_argument("duration", help="the time spent, such as 1h 30m")
-    parser.add_argument(
-        "--started", metavar="when", help="when it started, as YYYY-MM-DD HH:MM; now by default"
-    )
-    parser.add_argument(
-        "--remaining", metavar="duration", help="set the remaining estimate, such as 2d"
-    )
-    parser.add_argument("--dry-run", action="store_true", help="show what would be sent")
-    parser.set_defaults(
-        run=lambda args: log(
+        "log time on an issue, with the Markdown on stdin as its comment",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: log(
             args.key,
             args.duration,
             started=args.started,
             remaining=args.remaining,
             dry_run=args.dry_run,
-        )
+        ),
     )
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
+    _ = parser.add_argument("duration", help="the time spent, such as 1h 30m")
+    _ = parser.add_argument(
+        "--started", metavar="when", help="when it started, as YYYY-MM-DD HH:MM; now by default"
+    )
+    _ = parser.add_argument(
+        "--remaining", metavar="duration", help="set the remaining estimate, such as 2d"
+    )
+    _ = parser.add_argument("--dry-run", action="store_true", help="show what would be sent")
 
 
 def log(

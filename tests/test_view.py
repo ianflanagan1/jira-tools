@@ -5,7 +5,7 @@ import pytest
 from cli_kit.outcome import NothingToDo, Precondition
 
 from jira_tools import adf
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.view import view
 
 SITE = "https://me.atlassian.net"
@@ -213,7 +213,7 @@ def test_an_issue_that_is_not_there_is_named(site):
 
 def test_the_command_line_takes_the_key(site, capsys):
     site.add("WEB-12")
-    assert main(["view", "web-12"]) == 0
+    assert jira(["view", "web-12"]) == 0
     assert capsys.readouterr().out.endswith("➖ WEB-12 is To Do.\n")
 
 

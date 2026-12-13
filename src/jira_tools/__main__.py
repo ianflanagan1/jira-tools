@@ -25,34 +25,38 @@ from jira_tools.commands import (
     weblink,
 )
 
-COMMANDS = [
-    create,
-    view,
-    mine,
-    start,
-    move,
-    assign,
-    comment,
-    attach,
-    log,
-    watch,
-    unwatch,
-    edit,
-    link,
-    unlink,
-    weblink,
-    unweblink,
-    stage,
-    tracker,
-]
+
+def main() -> int:
+    """Runs the command named on the command line and returns its exit status."""
+    return jira(sys.argv[1:])
 
 
-def main(argv: list[str] | None = None) -> int:
+def jira(argv: list[str]) -> int:
+    """Runs the command argv names, with its arguments, and returns its exit status."""
     return cli.run(
         "jira",
         "File, read, edit, stage, start, move, assign, link, watch, attach to, log time on and"
-        " comment on Jira issues.",
-        COMMANDS,
+        + " comment on Jira issues.",
+        [
+            create,
+            view,
+            mine,
+            start,
+            move,
+            assign,
+            comment,
+            attach,
+            log,
+            watch,
+            unwatch,
+            edit,
+            link,
+            unlink,
+            weblink,
+            unweblink,
+            stage,
+            tracker,
+        ],
         argv,
     )
 

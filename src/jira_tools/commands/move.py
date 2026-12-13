@@ -1,6 +1,18 @@
 """jira move <key> <status> [--resolution <name>] [--field <name>=<value>]...
-          [--field-file <name>=<path>]...
+[--field-file <name>=<path>]...
+"""
 
+import argparse
+import sys
+from typing import TextIO, final
+
+from cli_kit import cli, outcome
+from cli_kit.outcome import Done, NothingToDo, Precondition
+
+from jira_tools import adf, api, config, keys, session
+from jira_tools import fields as named
+
+_DESCRIPTION = """\
 Moves the issue to status, such as "In Review", by the move its workflow has from its status
 to that one. The status is matched ignoring case. An issue already there is left alone.
 
@@ -13,15 +25,6 @@ added as a comment as it moves.
 <key> is the issue's key, such as WEB-12, its number alone for one in the set space, or its URL.
 """
 
-import sys
-from typing import TextIO
-
-from cli_kit import cli, outcome
-from cli_kit.outcome import Done, NothingToDo, Precondition
-
-from jira_tools import adf, api, config, keys, session
-from jira_tools import fields as named
-
 # What fills in each field a move can ask for.
 HINTS = {
     "resolution": "Give the resolution with --resolution <name>.",
@@ -29,16 +32,45 @@ HINTS = {
 }
 
 
+@final
+class _Arguments(argparse.Namespace):
+    """move's arguments: the key, status and repeatable options, which argparse always gives,
+    and the resolution."""
+
+    key: str
+    status: str
+    fields: list[str]
+    files: list[str]
+    resolution: str | None = None
+
+    def __init__(
+        self, *, key: str, status: str, fields: list[str], files: list[str], **parsed: object
+    ) -> None:
+        super().__init__(**parsed)
+        self.key = key
+        self.status = status
+        self.fields = fields
+        self.files = files
+
+
 def register(subparsers: cli.Subparsers) -> None:
-    parser = subparsers.add_parser(
+    parser = subparsers.add_command(
         "move",
-        help="move an issue to a status, such as In Review",
-        description=__doc__.split("\n\n", 1)[1],
+        "move an issue to a status, such as In Review",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: move(
+            args.key,
+            args.status,
+            resolution=args.resolution,
+            fields=args.fields,
+            files=args.files,
+        ),
     )
-    parser.add_argument("key", help="the issue's key, such as WEB-12")
-    parser.add_argument("status", help="the status to move it to")
-    parser.add_argument("--resolution", help="the resolution to set, such as Done")
-    parser.add_argument(
+    _ = parser.add_argument("key", help="the issue's key, such as WEB-12")
+    _ = parser.add_argument("status", help="the status to move it to")
+    _ = parser.add_argument("--resolution", help="the resolution to set, such as Done")
+    _ = parser.add_argument(
         "--field",
         action="append",
         default=[],
@@ -46,22 +78,13 @@ def register(subparsers: cli.Subparsers) -> None:
         metavar="name=value",
         help="another field the move asks for; repeatable",
     )
-    parser.add_argument(
+    _ = parser.add_argument(
         "--field-file",
         action="append",
         default=[],
         dest="files",
         metavar="name=path",
         help="a field, its value read from a file; repeatable",
-    )
-    parser.set_defaults(
-        run=lambda args: move(
-            args.key,
-            args.status,
-            resolution=args.resolution,
-            fields=args.fields,
-            files=args.files,
-        )
     )
 
 

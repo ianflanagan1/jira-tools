@@ -3,7 +3,7 @@
 import pytest
 from cli_kit.outcome import Done, NothingToDo, Precondition
 
-from jira_tools.__main__ import main
+from jira_tools.__main__ import jira
 from jira_tools.commands.unlink import unlink
 
 SITE = "https://me.atlassian.net"
@@ -64,5 +64,5 @@ def test_an_issue_that_is_not_there_is_named(issues):
 
 def test_the_command_line_takes_the_key_relation_and_other_key(issues, capsys):
     issues.link("Blocks", "WEB-12", "WEB-9")
-    assert main(["unlink", "WEB-12", "blocks", "WEB-9"]) == 0
+    assert jira(["unlink", "WEB-12", "blocks", "WEB-9"]) == 0
     assert capsys.readouterr().out.startswith("✅ Unlinked: WEB-12 blocks WEB-9.\n")

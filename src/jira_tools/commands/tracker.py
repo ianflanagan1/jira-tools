@@ -1,5 +1,16 @@
-"""jira tracker [--tracker <file>]
+"""jira tracker [--tracker <file>]"""
 
+import argparse
+from pathlib import Path
+from typing import final
+
+from cli_kit import cli
+from cli_kit.outcome import NothingToDo
+
+from jira_tools import config
+from jira_tools.stages import STAGES
+
+_DESCRIPTION = """\
 Shows where the current repository's issues go: the settings in its .config/ianf-tracker.toml,
 or in the file --tracker names, with the defaults of any left out. Skills run it as they load,
 so they stop before any work when nothing could be filed.
@@ -8,26 +19,28 @@ jira workspace and --workspace, its names before the settings moved to .config/,
 with a warning, and are left out of the command list.
 """
 
-import argparse
-from pathlib import Path
 
-from cli_kit import cli
-from cli_kit.outcome import NothingToDo
+@final
+class _Arguments(argparse.Namespace):
+    """tracker's one option, the file to read the settings from."""
 
-from jira_tools import config
-from jira_tools.stages import STAGES
+    tracker: Path | None = None
 
 
 def register(subparsers: cli.Subparsers) -> None:
-    description = __doc__.split("\n\n", 1)[1]
-    parser = subparsers.add_parser(
-        "tracker", help="show where this repository's issues go", description=description
+    parser = subparsers.add_command(
+        "tracker",
+        "show where this repository's issues go",
+        _DESCRIPTION,
+        _Arguments,
+        lambda args: tracker(args.tracker),
     )
-    # Without help, the old name is left out of the command list.
-    old = subparsers.add_parser("workspace", description=description, deprecated=True)
+    # The old name is left out of the command list.
+    old = subparsers.add_unlisted_command(
+        "workspace", _DESCRIPTION, _Arguments, lambda args: tracker(args.tracker)
+    )
     for each in (parser, old):
         _add_option(each)
-        each.set_defaults(run=lambda args: tracker(args.tracker))
 
 
 def _add_option(parser: argparse.ArgumentParser) -> None:
