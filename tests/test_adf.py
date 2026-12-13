@@ -4,22 +4,22 @@ that Jira Cloud's API takes; and ADF read back as Markdown."""
 from jira_tools.adf import from_markdown, to_markdown
 
 
-def doc(*content: dict) -> dict:
+def doc(*content: dict[str, object]) -> dict[str, object]:
     return {"type": "doc", "version": 1, "content": list(content)}
 
 
-def text(value: str, *marks: dict) -> dict:
-    node = {"type": "text", "text": value}
+def text(value: str, *marks: dict[str, object]) -> dict[str, object]:
+    node: dict[str, object] = {"type": "text", "text": value}
     if marks:
         node["marks"] = list(marks)
     return node
 
 
-def paragraph(*content: dict) -> dict:
+def paragraph(*content: dict[str, object]) -> dict[str, object]:
     return {"type": "paragraph", "content": list(content)}
 
 
-def item(value: str) -> dict:
+def item(value: str) -> dict[str, object]:
     return {"type": "listItem", "content": [paragraph(text(value))]}
 
 
@@ -122,30 +122,20 @@ def test_inline_marks_work_in_headings_and_list_items():
 # ADF read back as Markdown, as `jira view` shows an issue's description and comments
 
 
-def node(kind: str, *content: dict, **attrs) -> dict:
-    result: dict = {"type": kind, "content": list(content)}
+def node(kind: str, *content: dict[str, object], **attrs: object) -> dict[str, object]:
+    result: dict[str, object] = {"type": kind, "content": list(content)}
     if attrs:
         result["attrs"] = attrs
     return result
 
 
 def test_markdown_it_writes_reads_back_the_same():
-    markdown = "\n".join(
-        [
-            "## Problem",
-            "",
-            "`scan()` **skips** [links](https://x.test).",
-            "",
-            "- one",
-            "- two",
-            "",
-            "1. first",
-            "2. second",
-            "",
-            "```python",
-            "print(1)",
-            "```",
-        ]
+    markdown = (
+        "## Problem\n\n"
+        + "`scan()` **skips** [links](https://x.test).\n\n"
+        + "- one\n- two\n\n"
+        + "1. first\n2. second\n\n"
+        + "```python\nprint(1)\n```"
     )
     assert to_markdown(from_markdown(markdown)) == markdown
 
@@ -184,8 +174,16 @@ def test_a_numbered_list_starts_at_its_order():
 
 
 def test_a_task_list_shows_which_are_done():
-    done = {"type": "taskItem", "attrs": {"state": "DONE"}, "content": [text("shipped")]}
-    todo = {"type": "taskItem", "attrs": {"state": "TODO"}, "content": [text("tested")]}
+    done: dict[str, object] = {
+        "type": "taskItem",
+        "attrs": {"state": "DONE"},
+        "content": [text("shipped")],
+    }
+    todo: dict[str, object] = {
+        "type": "taskItem",
+        "attrs": {"state": "TODO"},
+        "content": [text("tested")],
+    }
     assert to_markdown(doc(node("taskList", done, todo))) == "- [x] shipped\n- [ ] tested"
 
 
@@ -196,7 +194,7 @@ def test_a_quote_and_a_panel_are_quoted():
 
 
 def test_a_table_is_a_markdown_table():
-    def cell(kind: str, value: str) -> dict:
+    def cell(kind: str, value: str) -> dict[str, object]:
         return node(kind, paragraph(text(value)))
 
     table = node(

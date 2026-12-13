@@ -21,15 +21,15 @@ UNITS = {"w": 5 * 8 * 3600, "d": 8 * 3600, "h": 3600, "m": 60}
     ],
 )
 def test_a_duration_is_read_in_weeks_days_hours_and_minutes_and_written_as_jira_writes_it(
-    given, read
+    given: str, read: str
 ):
     assert duration(given) == read
 
 
 @pytest.mark.parametrize("given", ["", "90", "1.5h", "1x", "30m 1h", "1h 1h", "h", "an hour"])
-def test_anything_else_is_not_a_duration(given):
+def test_anything_else_is_not_a_duration(given: str):
     with pytest.raises(Precondition) as raised:
-        duration(given)
+        _ = duration(given)
     assert [raised.value.message, *raised.value.details] == [
         f"{given!r} isn't a duration.",
         "Give it as Jira does, in weeks, days, hours and minutes, such as 1h 30m or 2d.",

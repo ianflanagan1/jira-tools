@@ -8,7 +8,7 @@ from jira_tools.keys import issue_key
 
 
 @pytest.mark.parametrize("text", ["WEB-12", "web-12", " WEB-12 ", "WEB-012"])
-def test_a_key_is_taken_in_any_case(text):
+def test_a_key_is_taken_in_any_case(text: str):
     assert issue_key(text, "WEB") == "WEB-12"
 
 
@@ -25,7 +25,7 @@ def test_an_issues_url_names_it():
 
 
 @pytest.mark.parametrize("text", ["", "WEB", "WEB-", "-12", "WEB-12a", "12-WEB"])
-def test_anything_else_is_refused(text):
+def test_anything_else_is_refused(text: str):
     with pytest.raises(Precondition) as raised:
-        issue_key(text, "WEB")
+        _ = issue_key(text, "WEB")
     assert raised.value.message == f"{text.strip()!r} isn't an issue key."

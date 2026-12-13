@@ -1,6 +1,5 @@
 """The jira command that uv installs into .venv/bin."""
 
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,7 +8,7 @@ BIN = Path(sys.prefix) / "bin"
 
 
 def launch(command: Path, *args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([command, *args], capture_output=True, text=True, cwd=cwd)
+    return subprocess.run([command, *args], check=False, capture_output=True, text=True, cwd=cwd)
 
 
 def test_the_command_runs_from_any_directory(tmp_path: Path):
@@ -19,7 +18,7 @@ def test_the_command_runs_from_any_directory(tmp_path: Path):
 
 
 def test_the_command_works_through_a_symlink(tmp_path: Path):
-    os.symlink(BIN / "jira", tmp_path / "jira")
+    (tmp_path / "jira").symlink_to(BIN / "jira")
     assert launch(tmp_path / "jira", "--help", cwd=tmp_path).returncode == 0
 
 

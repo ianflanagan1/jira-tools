@@ -17,14 +17,14 @@ def test_a_longer_summary_is_named_with_its_length():
 def test_the_markdown_the_description_may_use_is_fine():
     markdown = (
         "## What happened\n\nIt **skips** them: see [the log](https://x.test) and `scan`.\n\n"
-        "1. Run it.\n2. Look.\n\n- One\n  continued\n- Two\n\n```sh\n| not | a table |\n> nor"
-        " a quote\n```\n"
+        + "1. Run it.\n2. Look.\n\n- One\n  continued\n- Two\n\n```sh\n| not | a table |\n> nor"
+        + " a quote\n```\n"
     )
     assert checks.markdown(markdown) is None
 
 
 @pytest.mark.parametrize(
-    "markdown, found",
+    ("markdown", "found"),
     [
         ("Intro.\n\n| a | b |\n|---|---|\n", "a table, on line 3"),
         ("> quoted\n", "a quote, on line 1"),
@@ -35,7 +35,7 @@ def test_the_markdown_the_description_may_use_is_fine():
         ("Above\n\n---\n\nBelow\n", "a horizontal rule, on line 3"),
     ],
 )
-def test_markdown_jira_would_show_as_plain_text_is_named_with_its_line(markdown, found):
+def test_markdown_jira_would_show_as_plain_text_is_named_with_its_line(markdown: str, found: str):
     assert checks.markdown(markdown) == found
 
 
@@ -44,7 +44,7 @@ def test_angle_brackets_that_are_not_html_are_fine():
 
 
 @pytest.mark.parametrize(
-    "text, found",
+    ("text", "found"),
     [
         ("-----BEGIN RSA PRIVATE KEY-----\nabc\n", "a private key, on line 1"),
         ("key AKIAIOSFODNN7EXAMPLE here\n", "an AWS access key, on line 1"),
@@ -58,7 +58,7 @@ def test_angle_brackets_that_are_not_html_are_fine():
         ("API_KEY: 'abcdef123456'\n", "a password or token, on line 1"),
     ],
 )
-def test_a_secret_is_named_with_its_line_but_not_its_value(text, found):
+def test_a_secret_is_named_with_its_line_but_not_its_value(text: str, found: str):
     assert checks.secret(text) == found
 
 
@@ -72,5 +72,5 @@ def test_a_secret_is_named_with_its_line_but_not_its_value(text, found):
         "Never put a password in a ticket.\n",
     ],
 )
-def test_naming_a_secret_without_its_value_is_fine(text):
+def test_naming_a_secret_without_its_value_is_fine(text: str):
     assert checks.secret(text) is None

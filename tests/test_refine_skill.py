@@ -18,13 +18,13 @@ def frontmatter() -> dict[str, str]:
 
 
 def tools() -> list[str]:
-    return re.findall(r"\w+(?:\([^)]*\))?", frontmatter()["allowed-tools"])
+    return [m[0] for m in re.finditer(r"\w+(?:\([^)]*\))?", frontmatter()["allowed-tools"])]
 
 
 def allowed(command: str) -> bool:
     """Whether a Bash rule matches command, as Claude Code matches it: "*" matches anything,
     and a legacy "prefix:*" matches the prefix alone or followed by a space."""
-    for rule in re.findall(r"Bash\(([^)]*)\)", frontmatter()["allowed-tools"]):
+    for rule in [m[1] for m in re.finditer(r"Bash\(([^)]*)\)", frontmatter()["allowed-tools"])]:
         globs = [rule[:-2], rule[:-2] + " *"] if rule.endswith(":*") else [rule]
         if any(fnmatchcase(command, glob) for glob in globs):
             return True
@@ -33,7 +33,7 @@ def allowed(command: str) -> bool:
 
 def loading_commands() -> list[str]:
     """What the skill runs as it loads, other than cat, which needs no rule, split at "; "."""
-    lines = re.findall(r"^!`(.*)`$", SKILL.read_text(), re.MULTILINE)
+    lines = [m[1] for m in re.finditer(r"^!`(.*)`$", SKILL.read_text(), re.MULTILINE)]
     commands = [part for line in lines for part in line.replace(" 2>&1", "").split("; ")]
     return [c for c in commands if not c.startswith("cat ")]
 
@@ -52,14 +52,14 @@ def test_it_checks_where_issues_go_as_it_loads():
 
 
 @pytest.mark.parametrize("command", loading_commands())
-def test_every_command_it_runs_as_it_loads_is_allowed(command):
+def test_every_command_it_runs_as_it_loads_is_allowed(command: str):
     assert allowed(command)
 
 
 def loaded_files(skill: Path) -> list[str]:
     """The shared references the skill loads, by name."""
     pattern = r'^!`sh "\$\{CLAUDE_PLUGIN_ROOT\}/shared/scripts/reference\.sh" ([\w-]+)`$'
-    return re.findall(pattern, skill.read_text(), re.M)
+    return [m[1] for m in re.finditer(pattern, skill.read_text(), re.MULTILINE)]
 
 
 def test_it_refines_by_the_same_references_as_jira_ticket():
@@ -73,13 +73,17 @@ def test_it_refines_by_the_same_references_as_jira_ticket():
 def test_it_reads_no_file_with_cat_as_it_loads():
     """Claude Code blocks a load-time cat outside the session's working directories, where a
     plugin's files are whenever the skill is used in another repository."""
-    assert not re.findall(r"^!`cat ", SKILL.read_text(), re.M)
+    assert re.search(r"^!`cat ", SKILL.read_text(), re.MULTILINE) is None
 
 
 def test_no_path_it_loads_climbs_with_dot_dot():
     """Claude Code refuses a load-time command whose path has "..", and the skill then doesn't
     load at all: a headless run reports success having done nothing."""
-    assert not [line for line in re.findall(r"^!`(.*)`$", SKILL.read_text(), re.M) if ".." in line]
+    assert not [
+        line
+        for line in [m[1] for m in re.finditer(r"^!`(.*)`$", SKILL.read_text(), re.MULTILINE)]
+        if ".." in line
+    ]
 
 
 @pytest.mark.parametrize(
@@ -91,7 +95,7 @@ def test_no_path_it_loads_climbs_with_dot_dot():
         "jira edit WEB-12 --keep-original --summary 'Mine hides types' <<'EOF'\nNew.\nEOF",
     ],
 )
-def test_reading_and_refining_an_issue_are_allowed(command):
+def test_reading_and_refining_an_issue_are_allowed(command: str):
     assert allowed(command)
 
 
